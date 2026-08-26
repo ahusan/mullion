@@ -1,10 +1,20 @@
+/// Master (system-wide) volume plus every active per-app session, fetched
+/// together so the mixer panel's poll only needs one COM round-trip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MixerSnapshot {
+    pub master_volume: f32,
+    pub master_muted: bool,
+    pub sessions: Vec<AudioSession>,
+}
+
 /// One playback audio session, as shown in Windows' own volume mixer flyout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioSession {
     pub pid: u32,
     /// Executable file name, e.g. "chrome.exe".
     pub process_name: String,
-    /// `process_name` without the `.exe` suffix, for display.
+    /// The exe's own `FileDescription` ("Google Chrome") when it has one,
+    /// otherwise `process_name` without the `.exe` suffix, for display.
     pub display_name: String,
     /// 0.0 (silent) to 1.0 (full volume).
     pub volume: f32,
@@ -12,8 +22,16 @@ pub struct AudioSession {
 }
 
 impl AudioSession {
-    pub fn new(pid: u32, process_name: String, volume: f32, muted: bool) -> Self {
-        let display_name = display_name_from_process(&process_name);
+    pub fn new(
+        pid: u32,
+        process_name: String,
+        friendly_name: Option<String>,
+        volume: f32,
+        muted: bool,
+    ) -> Self {
+        let display_name = friendly_name
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| display_name_from_process(&process_name));
         Self {
             pid,
             process_name,
@@ -59,8 +77,32 @@ mod tests {
 
     #[test]
     fn new_session_derives_display_name_and_clamps_volume() {
-        let session = AudioSession::new(1234, "discord.exe".to_string(), 1.4, false);
+        let session = AudioSession::new(1234, "discord.exe".to_string(), None, 1.4, false);
         assert_eq!(session.display_name, "discord");
         assert_eq!(session.volume, 1.0);
+    }
+
+    #[test]
+    fn new_session_prefers_the_friendly_name_when_present() {
+        let session = AudioSession::new(
+            1234,
+            "chrome.exe".to_string(),
+            Some("Google Chrome".to_string()),
+            0.5,
+            false,
+        );
+        assert_eq!(session.display_name, "Google Chrome");
+    }
+
+    #[test]
+    fn new_session_falls_back_to_process_name_for_a_blank_friendly_name() {
+        let session = AudioSession::new(
+            1234,
+            "chrome.exe".to_string(),
+            Some("   ".to_string()),
+            0.5,
+            false,
+        );
+        assert_eq!(session.display_name, "chrome");
     }
 }

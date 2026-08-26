@@ -1,0 +1,210 @@
+import { VerticalBox, HorizontalBox, Slider, Button, CheckBox, ScrollView, LineEdit } from "std-widgets.slint";
+
+export struct AudioSessionRow {
+    pid: int,
+    process_name: string,
+    display_name: string,
+    volume: float,
+    muted: bool,
+}
+
+export component VolumeMixerWindow inherits Window {
+    title: "Volume Mixer";
+    preferred-width: 440px;
+    preferred-height: 560px;
+    background: #161616;
+
+    in property <float> master_volume;
+    in property <bool> master_muted;
+    in property <[AudioSessionRow]> sessions;
+    in property <[AudioSessionRow]> hidden_sessions;
+
+    callback set-master-volume(float);
+    callback toggle-master-mute(bool);
+    callback set-volume(int, float);
+    callback toggle-mute(int, bool);
+    callback set-hidden(string, bool);
+
+    VerticalBox {
+        Text {
+            text: "Volume Mixer";
+            font-size: 18px;
+            font-weight: 700;
+            color: #e0e0e0;
+        }
+
+        Rectangle {
+            background: #202020;
+            border-radius: 8px;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+
+                Text {
+                    text: "Master Volume";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: #e0e0e0;
+                }
+
+                HorizontalBox {
+                    padding: 0px;
+
+                    Slider {
+                        minimum: 0;
+                        maximum: 1;
+                        value: master_volume;
+                        changed(new-value) => {
+                            set-master-volume(new-value);
+                        }
+                    }
+
+                    LineEdit {
+                        width: 72px;
+                        // `changed` needs a property declared directly on
+                        // this element, not just visible via scoping - this
+                        // mirrors the outer value for that purpose.
+                        property <float> vol: master_volume;
+                        text: Math.round(self.vol * 100) + "";
+                        // Only pull in the live value while the box isn't
+                        // focused - otherwise a poll tick mid-typing
+                        // stomps on whatever the user is entering.
+                        changed vol => {
+                            if (!self.has-focus) {
+                                self.text = Math.round(self.vol * 100) + "";
+                            }
+                        }
+                        accepted(value) => {
+                            set-master-volume(value.to-float() / 100);
+                        }
+                    }
+
+                    CheckBox {
+                        text: "Mute";
+                        checked: master_muted;
+                        toggled => {
+                            toggle-master-mute(self.checked);
+                        }
+                    }
+                }
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 6px;
+
+                if sessions.length == 0: Text {
+                    text: "No active audio sessions.";
+                    font-size: 11px;
+                    color: #888888;
+                }
+
+                for session in sessions: Rectangle {
+                    background: #202020;
+                    border-radius: 6px;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 4px;
+
+                        HorizontalBox {
+                            padding: 0px;
+
+                            Text {
+                                text: session.display_name;
+                                font-size: 13px;
+                                color: #e0e0e0;
+                                horizontal-stretch: 1;
+                            }
+
+                            Button {
+                                text: "Hide";
+                                clicked => {
+                                    set-hidden(session.process_name, true);
+                                }
+                            }
+                        }
+
+                        HorizontalBox {
+                            padding: 0px;
+
+                            Slider {
+                                minimum: 0;
+                                maximum: 1;
+                                value: session.volume;
+                                changed(new-value) => {
+                                    set-volume(session.pid, new-value);
+                                }
+                            }
+
+                            LineEdit {
+                                width: 72px;
+                                property <float> vol: session.volume;
+                                text: Math.round(self.vol * 100) + "";
+                                changed vol => {
+                                    if (!self.has-focus) {
+                                        self.text = Math.round(self.vol * 100) + "";
+                                    }
+                                }
+                                accepted(value) => {
+                                    set-volume(session.pid, value.to-float() / 100);
+                                }
+                            }
+
+                            CheckBox {
+                                text: "Mute";
+                                checked: session.muted;
+                                toggled => {
+                                    toggle-mute(session.pid, self.checked);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if hidden_sessions.length > 0: Rectangle {
+                    background: #1b1b1b;
+                    border-radius: 6px;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 4px;
+
+                        Text {
+                            text: "Hidden";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: #888888;
+                        }
+
+                        for session in hidden_sessions: HorizontalBox {
+                            padding: 0px;
+
+                            Text {
+                                text: session.display_name;
+                                color: #b0b0b0;
+                                horizontal-stretch: 1;
+                            }
+
+                            Button {
+                                text: "Unhide";
+                                clicked => {
+                                    set-hidden(session.process_name, false);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: "Windows doesn't support boosting a single app's volume past 100%, so exact values are capped there.";
+            font-size: 10px;
+            color: #666666;
+            wrap: word-wrap;
+        }
+    }
+}

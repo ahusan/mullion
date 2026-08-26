@@ -1,10 +1,11 @@
-use crate::model::AudioSession;
+use crate::model::{AudioSession, MixerSnapshot};
 use vorssaint_module_api::ModuleError;
 use windows::core::Interface;
 use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     eConsole, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2,
-    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+    IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -34,7 +35,25 @@ where
 }
 
 pub fn list_sessions() -> Result<Vec<AudioSession>, ModuleError> {
-    run_on_com_thread(|| unsafe { list_sessions_impl() })
+    run_on_com_thread(|| unsafe { list_sessions_impl(&session_manager()?) })
+}
+
+/// Master volume + every session in one COM round-trip, for the mixer
+/// panel's poll loop.
+pub fn snapshot() -> Result<MixerSnapshot, ModuleError> {
+    run_on_com_thread(|| unsafe {
+        let device = endpoint_device()?;
+        let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+        let master_volume = endpoint.GetMasterVolumeLevelScalar()?;
+        let master_muted = endpoint.GetMute()?.as_bool();
+        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        let sessions = list_sessions_impl(&manager)?;
+        Ok(MixerSnapshot {
+            master_volume,
+            master_muted,
+            sessions,
+        })
+    })
 }
 
 pub fn set_volume(pid: u32, level: f32) -> Result<(), ModuleError> {
@@ -52,14 +71,33 @@ pub fn set_muted(pid: u32, muted: bool) -> Result<(), ModuleError> {
     })
 }
 
-unsafe fn session_manager() -> windows::core::Result<IAudioSessionManager2> {
-    let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-    let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
-    device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)
+pub fn set_master_volume(level: f32) -> Result<(), ModuleError> {
+    let level = crate::model::clamp_volume(level);
+    run_on_com_thread(move || unsafe {
+        let endpoint: IAudioEndpointVolume = endpoint_device()?.Activate(CLSCTX_ALL, None)?;
+        endpoint.SetMasterVolumeLevelScalar(level, std::ptr::null())
+    })
 }
 
-unsafe fn list_sessions_impl() -> windows::core::Result<Vec<AudioSession>> {
-    let manager = session_manager()?;
+pub fn set_master_muted(muted: bool) -> Result<(), ModuleError> {
+    run_on_com_thread(move || unsafe {
+        let endpoint: IAudioEndpointVolume = endpoint_device()?.Activate(CLSCTX_ALL, None)?;
+        endpoint.SetMute(muted, std::ptr::null())
+    })
+}
+
+unsafe fn endpoint_device() -> windows::core::Result<IMMDevice> {
+    let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+    enumerator.GetDefaultAudioEndpoint(eRender, eConsole)
+}
+
+unsafe fn session_manager() -> windows::core::Result<IAudioSessionManager2> {
+    endpoint_device()?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)
+}
+
+unsafe fn list_sessions_impl(
+    manager: &IAudioSessionManager2,
+) -> windows::core::Result<Vec<AudioSession>> {
     let sessions = manager.GetSessionEnumerator()?;
     let count = sessions.GetCount()?;
 
@@ -81,7 +119,11 @@ unsafe fn list_sessions_impl() -> windows::core::Result<Vec<AudioSession>> {
         let volume = volume_control.GetMasterVolume()?;
         let muted = volume_control.GetMute()?.as_bool();
 
-        result.push(AudioSession::new(pid, process_name(pid), volume, muted));
+        let path = process_image_path(pid);
+        let process_name = process_file_name(pid, path.as_deref());
+        let friendly_name = path.as_deref().and_then(crate::friendly_name::friendly_app_name);
+
+        result.push(AudioSession::new(pid, process_name, friendly_name, volume, muted));
     }
     Ok(result)
 }
@@ -107,34 +149,33 @@ where
     ))
 }
 
-fn process_name(pid: u32) -> String {
+/// Full path to a process's executable, e.g.
+/// `C:\Program Files\Google\Chrome\Application\chrome.exe` - used both to
+/// derive the plain file name (`process_name`, for "hide this app") and to
+/// look up the exe's friendly `FileDescription` (`friendly_name`).
+fn process_image_path(pid: u32) -> Option<String> {
     unsafe {
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return format!("pid {pid}");
-        };
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
 
         let mut buffer = [0u16; 260];
         let mut size = buffer.len() as u32;
-        let name = if QueryFullProcessImageNameW(
+        let ok = QueryFullProcessImageNameW(
             handle,
             PROCESS_NAME_WIN32,
             windows::core::PWSTR(buffer.as_mut_ptr()),
             &mut size,
         )
-        .is_ok()
-        {
-            String::from_utf16_lossy(&buffer[..size as usize])
-                .rsplit(['\\', '/'])
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        } else {
-            format!("pid {pid}")
-        };
+        .is_ok();
 
         let _ = CloseHandle(handle);
-        name
+        ok.then(|| String::from_utf16_lossy(&buffer[..size as usize]))
     }
+}
+
+fn process_file_name(pid: u32, path: Option<&str>) -> String {
+    path.and_then(|p| p.rsplit(['\\', '/']).next())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("pid {pid}"))
 }
 
 #[cfg(test)]
