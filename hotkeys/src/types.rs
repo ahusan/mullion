@@ -17,10 +17,14 @@ impl Modifiers {
         win: false,
     };
 
-    pub const fn alt_win() -> Self {
+    /// Three modifiers held at once (vs. the usual one or two) meaningfully
+    /// cuts collision risk with other apps' global hotkeys - e.g. RGB/
+    /// keyboard software commonly binds plain Alt+Arrow or Win+Arrow for
+    /// lighting profiles.
+    pub const fn ctrl_alt_win() -> Self {
         Self {
             alt: true,
-            ctrl: false,
+            ctrl: true,
             shift: false,
             win: true,
         }

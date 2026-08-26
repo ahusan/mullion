@@ -29,14 +29,16 @@ fn main() {
         let window_weak = window.as_weak();
         window.on_toggle_module(move |id, enabled| {
             let mut registry = registry.borrow_mut();
-            match registry.set_enabled(id.as_str(), enabled) {
-                Ok(()) => {
-                    settings.borrow_mut().modules.set(id.as_str(), enabled);
-                    if let Err(e) = settings::save(&settings.borrow()) {
-                        eprintln!("vorssaint-win: failed to save settings: {e}");
-                    }
-                }
-                Err(e) => eprintln!("vorssaint-win: {e}"),
+            // The switch always reflects the user's intent, even if the module
+            // itself failed to actually start - the "running"/"stopped" label
+            // in refresh_rows shows the real state, so a failure here doesn't
+            // masquerade as "your click did nothing".
+            if let Err(e) = registry.set_enabled(id.as_str(), enabled) {
+                eprintln!("vorssaint-win: {e}");
+            }
+            settings.borrow_mut().modules.set(id.as_str(), enabled);
+            if let Err(e) = settings::save(&settings.borrow()) {
+                eprintln!("vorssaint-win: failed to save settings: {e}");
             }
             if let Some(window) = window_weak.upgrade() {
                 refresh_rows(&window, &registry, &settings.borrow());

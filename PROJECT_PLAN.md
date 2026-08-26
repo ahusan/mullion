@@ -95,3 +95,14 @@ Primary development happens on WSL2/Linux, which has no Windows GUI session. The
 - building natively on a real Windows machine with the MSVC toolchain (`x86_64-pc-windows-msvc`) — required anyway for `cargo-wix`/MSI packaging and code signing in the installer step.
 
 With `mingw-w64` installed, WSL's interop also runs `.exe` test binaries transparently, so `cargo test --target x86_64-pc-windows-gnu [-p <crate>]` executes real Windows-target tests directly from WSL — no separate Windows shell needed for that. Module crates gate real OS integration behind `cfg(windows)` (see `clipboard`, `volume_mixer`) with a no-op fallback elsewhere, so pure logic (`cargo test -p <crate>` on the host target) and the real Windows path (`--target x86_64-pc-windows-gnu`) can both be exercised from this box. Tests that touch live system state (e.g. `volume_mixer`'s mute round-trip) are `#[ignore]`d and meant to be run manually with `-- --ignored`.
+
+**Launch the built `.exe` from a native Windows path, not the WSL mount.** Running it straight out of `target/x86_64-pc-windows-gnu/debug/` means its backing image path is `\\wsl.localhost\...` — after the WSL VM sits idle for a while, Windows can lose track of that UNC path for background operations (taskbar previews, DWM's periodic checks on running windows), producing a "can't find vorssaint-win.exe" error and/or a blank white window, even though the process is still technically alive. Fix: copy the built `.exe` to a real NTFS path before launching, e.g.:
+
+```
+cp target/x86_64-pc-windows-gnu/debug/vorssaint-win.exe \
+   "/mnt/c/Users/<you>/AppData/Local/vorssaint-win-dev/vorssaint-win.exe"
+```
+
+then launch from there. This survives the WSL VM going idle.
+
+**Don't background-launch it (`&`, `nohup`, or the agent's `run_in_background`) for testing.** A prior bug in the shared `hotkeys` worker thread meant `RegisterHotKey`/`PostThreadMessageW` could race the thread's message-queue creation and hang forever if the register call landed too early (now fixed — the worker forces queue creation with a `PeekMessageW` priming call before announcing it's ready) — background-launching happened to make that race far more likely to lose, hanging the whole app before it ever reached tray/window creation. It's fixed now, but a synchronous foreground launch (`timeout 180 ./vorssaint-win.exe > log 2>&1`, blocking the shell for the duration) remains the more reliable way to smoke-test a build, since it gives the process's early startup path a normal scheduling window.

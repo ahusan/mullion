@@ -12,7 +12,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, PostThreadMessageW, TranslateMessage, MSG, WM_APP, WM_HOTKEY,
+    DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW, TranslateMessage, MSG,
+    PM_NOREMOVE, WM_APP, WM_HOTKEY,
 };
 
 /// Wakes the worker's message loop to drain `command_rx` (a new Register/
@@ -136,10 +137,17 @@ impl Drop for Inner {
 }
 
 unsafe fn run(command_rx: mpsc::Receiver<Command>, ready_tx: mpsc::Sender<u32>) {
-    let _ = ready_tx.send(GetCurrentThreadId());
-
     let mut callbacks: HashMap<i32, Callback> = HashMap::new();
     let mut msg = MSG::default();
+
+    // A thread's message queue is created lazily on its first GetMessage/
+    // PeekMessage call. wake() below relies on PostThreadMessageW, which
+    // silently fails if the queue doesn't exist yet - so force queue
+    // creation with a no-op peek *before* announcing readiness, or a
+    // register() racing ahead of thread startup can post into the void and
+    // hang forever waiting for a reply that's never sent.
+    let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+    let _ = ready_tx.send(GetCurrentThreadId());
 
     loop {
         let got_message = GetMessageW(&mut msg, None, 0, 0);

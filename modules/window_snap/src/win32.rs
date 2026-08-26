@@ -11,8 +11,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE,
 };
 
-/// Win+Alt+Arrow, matching neither the OS's own Win+Arrow snap (which this
-/// module doesn't try to replace) nor a common app shortcut.
+/// Ctrl+Win+Alt+Arrow. Plain Alt+Arrow or Win+Arrow are common defaults for
+/// other apps (e.g. keyboard/RGB software binding lighting profiles), so this
+/// module uses a three-modifier combo to meaningfully cut collision risk -
+/// it doesn't try to replace the OS's own Win+Arrow snap either way.
 fn bindings() -> [(u32, SnapZone); 4] {
     [
         (VK_LEFT.0 as u32, SnapZone::Left),
@@ -30,7 +32,7 @@ pub fn register_all(manager: &HotkeyManager) -> Result<Vec<HotkeyHandle>, Module
     let mut failures = Vec::new();
 
     for (vkey, zone) in bindings() {
-        match manager.register(Modifiers::alt_win(), vkey, move || {
+        match manager.register(Modifiers::ctrl_alt_win(), vkey, move || {
             snap_foreground_window(zone)
         }) {
             Ok(handle) => handles.push(handle),
