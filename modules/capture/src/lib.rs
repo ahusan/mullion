@@ -1,8 +1,30 @@
+mod paths;
+
+#[cfg(windows)]
+mod win32;
+
 use vorssaint_module_api::{Module, ModuleError};
+
+#[cfg(windows)]
+use std::path::PathBuf;
+#[cfg(windows)]
+use vorssaint_hotkeys::HotkeyManager;
 
 #[derive(Default)]
 pub struct Capture {
+    #[cfg(windows)]
+    handle: Option<win32::CaptureHandle>,
+    #[cfg(not(windows))]
     running: bool,
+}
+
+#[cfg(windows)]
+fn default_output_dir() -> PathBuf {
+    std::env::var("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("Pictures")
+        .join("Vorssaint Captures")
 }
 
 impl Module for Capture {
@@ -10,16 +32,38 @@ impl Module for Capture {
         "capture"
     }
 
+    #[cfg(windows)]
     fn init(&mut self) -> Result<(), ModuleError> {
-        // TODO(build order step 7): Windows.Graphics.Capture (WinRT).
+        if self.handle.is_some() {
+            return Ok(());
+        }
+        let manager = HotkeyManager::shared()?;
+        self.handle = Some(win32::spawn(&manager, default_output_dir())?);
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn init(&mut self) -> Result<(), ModuleError> {
         self.running = true;
         Ok(())
     }
 
+    #[cfg(windows)]
+    fn shutdown(&mut self) {
+        self.handle = None;
+    }
+
+    #[cfg(not(windows))]
     fn shutdown(&mut self) {
         self.running = false;
     }
 
+    #[cfg(windows)]
+    fn is_running(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    #[cfg(not(windows))]
     fn is_running(&self) -> bool {
         self.running
     }

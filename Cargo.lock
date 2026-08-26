@@ -774,7 +774,10 @@ dependencies = [
 name = "capture"
 version = "0.1.0"
 dependencies = [
+ "image",
+ "vorssaint-hotkeys",
  "vorssaint-module-api",
+ "windows",
 ]
 
 [[package]]
