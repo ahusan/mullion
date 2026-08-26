@@ -1,10 +1,14 @@
-use crate::cpu::PdhCpuQuery;
-use crate::stats::{GpuStats, SystemStats};
+use crate::gpu::GpuSource;
+use crate::pdh::PdhQuery;
+use crate::stats::{DiskStats, GpuStats, NetworkStats, SystemStats};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use vorssaint_module_api::ModuleError;
+use windows::core::PCWSTR;
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::System::Performance::PDH_HCOUNTER;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -23,10 +27,74 @@ impl PollerHandle {
     }
 }
 
-/// Spawns the background thread that owns the PDH query and samples CPU/RAM
-/// every `POLL_INTERVAL`, writing snapshots into `stats`. Blocks until the
-/// PDH query is open (or failed to open), so a caller never observes a
-/// half-started module.
+/// Every counter this module tracks, held together so `run`'s loop body is
+/// just "collect, then read each of these" instead of juggling loose
+/// handles.
+struct Counters {
+    query: PdhQuery,
+    cpu: PDH_HCOUNTER,
+    disk_read: Option<PDH_HCOUNTER>,
+    disk_write: Option<PDH_HCOUNTER>,
+    net_down: Vec<PDH_HCOUNTER>,
+    net_up: Vec<PDH_HCOUNTER>,
+}
+
+impl Counters {
+    unsafe fn open() -> Result<Self, ModuleError> {
+        let query = PdhQuery::open()?;
+        let cpu = query
+            .add("\\Processor(_Total)\\% Processor Time")
+            .ok_or_else(|| ModuleError("CPU counter unavailable".to_string()))?;
+        // Primes the rate counters' baseline sample - "% Processor Time" and
+        // the Bytes/sec counters below only report a meaningful value from
+        // the second collection onward.
+        query.collect();
+
+        let disk_read = query.add("\\PhysicalDisk(_Total)\\Disk Read Bytes/sec");
+        let disk_write = query.add("\\PhysicalDisk(_Total)\\Disk Write Bytes/sec");
+        // No "_Total" instance exists for Network Interface, unlike
+        // PhysicalDisk - sum across whatever adapters are present at
+        // startup instead.
+        let net_down = query.add_wildcard("\\Network Interface(*)\\Bytes Received/sec", None);
+        let net_up = query.add_wildcard("\\Network Interface(*)\\Bytes Sent/sec", None);
+
+        Ok(Self {
+            query,
+            cpu,
+            disk_read,
+            disk_write,
+            net_down,
+            net_up,
+        })
+    }
+
+    unsafe fn sample(&self) -> (f32, DiskStats, NetworkStats) {
+        self.query.collect();
+
+        let cpu_percent = crate::stats::clamp_percent(self.query.value(self.cpu));
+
+        let (used_bytes, total_bytes) = read_disk_capacity();
+        let disk = DiskStats {
+            used_bytes,
+            total_bytes,
+            read_bytes_per_sec: self.disk_read.map(|c| self.query.value(c)).unwrap_or(0.0),
+            write_bytes_per_sec: self.disk_write.map(|c| self.query.value(c)).unwrap_or(0.0),
+        };
+
+        let network = NetworkStats {
+            down_bytes_per_sec: self.query.sum(&self.net_down),
+            up_bytes_per_sec: self.query.sum(&self.net_up),
+        };
+
+        (cpu_percent, disk, network)
+    }
+}
+
+/// Spawns the background thread that owns the PDH query and NVML handle,
+/// sampling every `POLL_INTERVAL` and writing snapshots into `stats`.
+/// Blocks until the PDH query is open (or failed to open), so a caller
+/// never observes a half-started module. GPU stats are strictly best-effort
+/// and never block or fail startup - see `GpuSource::open`.
 pub fn spawn(stats: Arc<Mutex<Option<SystemStats>>>) -> Result<PollerHandle, ModuleError> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
@@ -49,39 +117,64 @@ unsafe fn run(
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<Result<(), String>>,
 ) {
-    let cpu_query = match PdhCpuQuery::open() {
-        Ok(query) => query,
+    let counters = match Counters::open() {
+        Ok(counters) => counters,
         Err(e) => {
             let _ = ready_tx.send(Err(e.0));
             return;
         }
     };
+    let gpu_source = GpuSource::open();
     let _ = ready_tx.send(Ok(()));
 
     loop {
         match stop_rx.recv_timeout(POLL_INTERVAL) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
-                let cpu_percent = cpu_query.sample().unwrap_or(0.0);
+                let (cpu_percent, disk, network) = counters.sample();
                 let (ram_used_bytes, ram_total_bytes, ram_percent) =
                     read_ram().unwrap_or((0, 0, 0.0));
+
+                let gpu = gpu_source
+                    .as_ref()
+                    .and_then(GpuSource::sample)
+                    .map(|(percent, temp_c)| GpuStats {
+                        available: true,
+                        percent,
+                        temp_c,
+                    })
+                    .unwrap_or_default();
+
                 #[cfg(debug_assertions)]
                 {
                     // GiB (2^30), matching how RAM capacity and Windows itself report "GB" -
                     // dividing by 1e9 (decimal) makes a 32 GB kit read as ~34 GB.
                     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+                    const MB: f64 = 1024.0 * 1024.0;
                     eprintln!(
-                        "sys_monitor: cpu {cpu_percent:.1}%, ram {ram_percent:.1}% ({:.2}/{:.2} GB)",
+                        "sys_monitor: cpu {cpu_percent:.1}%, ram {ram_percent:.1}% ({:.2}/{:.2} GB), gpu {}{:.1}%/{:.0}C, net {:.0}/{:.0} KB/s, disk {:.2}/{:.2} GB {:.1}/{:.1} MB/s r/w",
                         ram_used_bytes as f64 / GIB,
-                        ram_total_bytes as f64 / GIB
+                        ram_total_bytes as f64 / GIB,
+                        if gpu.available { "" } else { "(unavailable) " },
+                        gpu.percent,
+                        gpu.temp_c,
+                        network.down_bytes_per_sec / 1024.0,
+                        network.up_bytes_per_sec / 1024.0,
+                        disk.used_bytes as f64 / GIB,
+                        disk.total_bytes as f64 / GIB,
+                        disk.read_bytes_per_sec / MB,
+                        disk.write_bytes_per_sec / MB,
                     );
                 }
+
                 *stats.lock().unwrap() = Some(SystemStats {
                     cpu_percent,
                     ram_used_bytes,
                     ram_total_bytes,
                     ram_percent,
-                    gpu: GpuStats::Unsupported,
+                    gpu,
+                    network,
+                    disk,
                 });
             }
         }
@@ -103,4 +196,28 @@ unsafe fn read_ram() -> windows::core::Result<(u64, u64, f32)> {
     GlobalMemoryStatusEx(&mut status)?;
     let used = status.ullTotalPhys.saturating_sub(status.ullAvailPhys);
     Ok((used, status.ullTotalPhys, status.dwMemoryLoad as f32))
+}
+
+/// Used/total bytes on the system drive (`%SystemDrive%`, almost always
+/// `C:`). `(0, 0)` on failure - treated as "no data yet" by the dashboard,
+/// same as any other not-sampled-yet stat.
+unsafe fn read_disk_capacity() -> (u64, u64) {
+    let path = format!(
+        "{}\\",
+        std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string())
+    );
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let mut total_bytes = 0u64;
+    let mut total_free_bytes = 0u64;
+    let ok = GetDiskFreeSpaceExW(
+        PCWSTR(wide.as_ptr()),
+        None,
+        Some(&mut total_bytes),
+        Some(&mut total_free_bytes),
+    );
+    if ok.is_err() {
+        return (0, 0);
+    }
+    (total_bytes.saturating_sub(total_free_bytes), total_bytes)
 }

@@ -1,11 +1,13 @@
 mod stats;
 
 #[cfg(windows)]
-mod cpu;
+mod gpu;
+#[cfg(windows)]
+mod pdh;
 #[cfg(windows)]
 mod poller;
 
-pub use stats::{GpuStats, SystemStats};
+pub use stats::{DiskStats, GpuStats, NetworkStats, SystemStats};
 
 use std::sync::{Arc, Mutex};
 use vorssaint_module_api::{Module, ModuleError};
@@ -39,6 +41,10 @@ impl SysMonitor {
 }
 
 impl Module for SysMonitor {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn name(&self) -> &'static str {
         "sys_monitor"
     }
