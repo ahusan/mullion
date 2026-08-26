@@ -1,0 +1,37 @@
+[package]
+name = "vorssaint-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "vorssaint_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vorssaint-win"
+path = "src/main.rs"
+
+[build-dependencies]
+slint-build = "1.17.1"
+
+[dependencies]
+vorssaint-module-api = { path = "../module-api" }
+volume_mixer = { path = "../modules/volume_mixer" }
+sys_monitor = { path = "../modules/sys_monitor" }
+window_snap = { path = "../modules/window_snap" }
+clipboard = { path = "../modules/clipboard" }
+switcher = { path = "../modules/switcher" }
+capture = { path = "../modules/capture" }
+wsl_monitor = { path = "../modules/wsl_monitor" }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1.4"
+
+# Windows-only: pulled in unconditionally these drag in Linux GUI backends
+# (fontconfig, appindicator) that aren't installed on a plain WSL/CI box, and
+# this app has no non-Windows UI anyway. Gating them lets `cargo test --lib`
+# (settings/registry logic) run on any host, while the real target
+# (x86_64-pc-windows-gnu/msvc) still gets them since cfg(windows) matches it.
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.24.2"
+slint = "1.17.1"

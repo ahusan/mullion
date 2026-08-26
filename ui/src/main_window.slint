@@ -1,0 +1,55 @@
+import { Switch, ListView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export struct ModuleRow {
+    id: string,
+    display_name: string,
+    enabled: bool,
+    running: bool,
+}
+
+export component MainWindow inherits Window {
+    title: "Vorssaint";
+    preferred-width: 360px;
+    preferred-height: 420px;
+
+    in property <[ModuleRow]> modules;
+    callback toggle-module(string, bool);
+
+    VerticalBox {
+        alignment: start;
+
+        Text {
+            text: "Modules";
+            font-size: 18px;
+            font-weight: 700;
+        }
+
+        ListView {
+            for row in modules: HorizontalBox {
+                height: 44px;
+
+                VerticalBox {
+                    alignment: center;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: row.display-name;
+                    }
+
+                    Text {
+                        text: row.running ? "running" : "stopped";
+                        font-size: 11px;
+                        color: row.running ? #2e7d32 : #888888;
+                    }
+                }
+
+                Switch {
+                    checked: row.enabled;
+                    toggled => {
+                        toggle-module(row.id, self.checked);
+                    }
+                }
+            }
+        }
+    }
+}

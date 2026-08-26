@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "core",
+    "module-api",
+    "modules/volume_mixer",
+    "modules/sys_monitor",
+    "modules/window_snap",
+    "modules/clipboard",
+    "modules/switcher",
+    "modules/capture",
+    "modules/wsl_monitor",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"

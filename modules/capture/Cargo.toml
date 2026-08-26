@@ -1,0 +1,8 @@
+[package]
+name = "capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vorssaint-module-api = { path = "../../module-api" }
