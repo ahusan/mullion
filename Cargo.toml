@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "core",
     "module-api",
+    "hotkeys",
     "modules/volume_mixer",
     "modules/sys_monitor",
     "modules/window_snap",
