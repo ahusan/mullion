@@ -1,0 +1,11 @@
+[package]
+name = "display_control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vorssaint-module-api = { path = "../../module-api" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_Foundation"] }
