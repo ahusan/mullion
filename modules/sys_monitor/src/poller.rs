@@ -66,11 +66,16 @@ unsafe fn run(
                 let (ram_used_bytes, ram_total_bytes, ram_percent) =
                     read_ram().unwrap_or((0, 0, 0.0));
                 #[cfg(debug_assertions)]
-                eprintln!(
-                    "sys_monitor: cpu {cpu_percent:.1}%, ram {ram_percent:.1}% ({:.2}/{:.2} GB)",
-                    ram_used_bytes as f64 / 1e9,
-                    ram_total_bytes as f64 / 1e9
-                );
+                {
+                    // GiB (2^30), matching how RAM capacity and Windows itself report "GB" -
+                    // dividing by 1e9 (decimal) makes a 32 GB kit read as ~34 GB.
+                    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+                    eprintln!(
+                        "sys_monitor: cpu {cpu_percent:.1}%, ram {ram_percent:.1}% ({:.2}/{:.2} GB)",
+                        ram_used_bytes as f64 / GIB,
+                        ram_total_bytes as f64 / GIB
+                    );
+                }
                 *stats.lock().unwrap() = Some(SystemStats {
                     cpu_percent,
                     ram_used_bytes,
