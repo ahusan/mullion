@@ -858,6 +858,7 @@ name = "clipboard"
 version = "0.1.0"
 dependencies = [
  "vorssaint-module-api",
+ "windows",
 ]
 
 [[package]]

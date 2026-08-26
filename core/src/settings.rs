@@ -1,18 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub modules: ModuleToggles,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            modules: ModuleToggles::default(),
-        }
-    }
 }
 
 /// Per-module enable state, persisted to `config.toml`. `wsl_monitor` defaults to
