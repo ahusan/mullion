@@ -24,6 +24,7 @@ clipboard = { path = "../modules/clipboard" }
 switcher = { path = "../modules/switcher" }
 capture = { path = "../modules/capture" }
 wsl_monitor = { path = "../modules/wsl_monitor" }
+display_control = { path = "../modules/display_control" }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.4"
 

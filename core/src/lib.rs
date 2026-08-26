@@ -18,6 +18,7 @@ pub fn build_registry() -> ModuleRegistry {
         Box::new(switcher::Switcher::default()),
         Box::new(capture::Capture::default()),
         Box::new(wsl_monitor::WslMonitor::default()),
+        Box::new(display_control::DisplayControl::default()),
     ];
     for module in modules {
         registry.register(module);

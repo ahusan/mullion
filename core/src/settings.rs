@@ -1,15 +1,63 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub modules: ModuleToggles,
+    /// Process names (e.g. "spotify.exe") hidden from the volume mixer
+    /// panel via its "hide this app" action - kept, not removed, so a
+    /// relaunched app stays hidden.
+    pub hidden_volume_apps: Vec<String>,
+    /// Stat keys (see `main.rs`'s `TRAY_READOUTS`) shown in the tray icon's
+    /// hover tooltip, in the order the user enabled them.
+    pub tray_readouts: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            modules: ModuleToggles::default(),
+            hidden_volume_apps: Vec::new(),
+            tray_readouts: vec!["cpu".to_string(), "ram".to_string()],
+        }
+    }
+}
+
+impl Settings {
+    pub fn is_volume_app_hidden(&self, process_name: &str) -> bool {
+        self.hidden_volume_apps.iter().any(|p| p == process_name)
+    }
+
+    pub fn set_volume_app_hidden(&mut self, process_name: &str, hidden: bool) {
+        let already_hidden = self.is_volume_app_hidden(process_name);
+        if hidden && !already_hidden {
+            self.hidden_volume_apps.push(process_name.to_string());
+        } else if !hidden && already_hidden {
+            self.hidden_volume_apps.retain(|p| p != process_name);
+        }
+    }
+
+    pub fn is_tray_readout_enabled(&self, key: &str) -> bool {
+        self.tray_readouts.iter().any(|k| k == key)
+    }
+
+    pub fn set_tray_readout_enabled(&mut self, key: &str, enabled: bool) {
+        let already_enabled = self.is_tray_readout_enabled(key);
+        if enabled && !already_enabled {
+            self.tray_readouts.push(key.to_string());
+        } else if !enabled && already_enabled {
+            self.tray_readouts.retain(|k| k != key);
+        }
+    }
 }
 
 /// Per-module enable state, persisted to `config.toml`. `wsl_monitor` defaults to
 /// `false` — it's opt-in only and must never poll in the background for a user
-/// who hasn't explicitly turned it on. Every other module is a reasonable default-on.
+/// who hasn't explicitly turned it on. `display_control` defaults to
+/// `false` too - DDC/CI reliability varies wildly across monitors/docks/
+/// KVMs and hasn't been verified on real hardware yet. Every other module
+/// is a reasonable default-on.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModuleToggles {
@@ -20,6 +68,7 @@ pub struct ModuleToggles {
     pub switcher: bool,
     pub capture: bool,
     pub wsl_monitor: bool,
+    pub display_control: bool,
 }
 
 impl Default for ModuleToggles {
@@ -32,6 +81,7 @@ impl Default for ModuleToggles {
             switcher: true,
             capture: true,
             wsl_monitor: false,
+            display_control: false,
         }
     }
 }
@@ -46,6 +96,7 @@ impl ModuleToggles {
             "switcher" => self.switcher,
             "capture" => self.capture,
             "wsl_monitor" => self.wsl_monitor,
+            "display_control" => self.display_control,
             _ => false,
         }
     }
@@ -59,6 +110,7 @@ impl ModuleToggles {
             "switcher" => self.switcher = enabled,
             "capture" => self.capture = enabled,
             "wsl_monitor" => self.wsl_monitor = enabled,
+            "display_control" => self.display_control = enabled,
             _ => {}
         }
     }
@@ -110,6 +162,10 @@ mod tests {
         assert!(toggles.volume_mixer);
         assert!(toggles.clipboard);
         assert!(!toggles.wsl_monitor, "wsl_monitor must default to disabled");
+        assert!(
+            !toggles.display_control,
+            "display_control must default to disabled"
+        );
     }
 
     #[test]
@@ -119,5 +175,43 @@ mod tests {
         let serialized = toml::to_string_pretty(&settings).unwrap();
         let parsed: Settings = toml::from_str(&serialized).unwrap();
         assert!(parsed.modules.wsl_monitor);
+    }
+
+    #[test]
+    fn hidden_volume_apps_toggle_idempotently() {
+        let mut settings = Settings::default();
+        assert!(!settings.is_volume_app_hidden("spotify.exe"));
+
+        settings.set_volume_app_hidden("spotify.exe", true);
+        assert!(settings.is_volume_app_hidden("spotify.exe"));
+        settings.set_volume_app_hidden("spotify.exe", true);
+        assert_eq!(settings.hidden_volume_apps.len(), 1, "must not duplicate");
+
+        settings.set_volume_app_hidden("spotify.exe", false);
+        assert!(!settings.is_volume_app_hidden("spotify.exe"));
+    }
+
+    #[test]
+    fn tray_readouts_default_to_cpu_and_ram() {
+        let settings = Settings::default();
+        assert!(settings.is_tray_readout_enabled("cpu"));
+        assert!(settings.is_tray_readout_enabled("ram"));
+        assert!(!settings.is_tray_readout_enabled("gpu"));
+    }
+
+    #[test]
+    fn tray_readouts_toggle_idempotently() {
+        let mut settings = Settings::default();
+        settings.set_tray_readout_enabled("gpu", true);
+        assert!(settings.is_tray_readout_enabled("gpu"));
+        settings.set_tray_readout_enabled("gpu", true);
+        assert_eq!(
+            settings.tray_readouts.iter().filter(|k| *k == "gpu").count(),
+            1,
+            "must not duplicate"
+        );
+
+        settings.set_tray_readout_enabled("cpu", false);
+        assert!(!settings.is_tray_readout_enabled("cpu"));
     }
 }

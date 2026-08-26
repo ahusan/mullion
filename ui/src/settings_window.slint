@@ -1,0 +1,120 @@
+import { VerticalBox, HorizontalBox, Switch, CheckBox, ScrollView } from "std-widgets.slint";
+
+export struct ModuleRow {
+    id: string,
+    display_name: string,
+    description: string,
+    enabled: bool,
+    running: bool,
+}
+
+export struct TrayReadoutRow {
+    key: string,
+    label: string,
+    enabled: bool,
+}
+
+export component SettingsWindow inherits Window {
+    title: "Vorssaint Settings";
+    preferred-width: 460px;
+    preferred-height: 560px;
+    background: #161616;
+
+    in property <[ModuleRow]> modules;
+    in property <[TrayReadoutRow]> tray_readouts;
+
+    callback toggle-module(string, bool);
+    callback toggle-tray-readout(string, bool);
+
+    VerticalBox {
+        Text {
+            text: "Modules";
+            font-size: 18px;
+            font-weight: 700;
+            color: #e0e0e0;
+        }
+
+        Text {
+            text: "Turn modules on or off. Disabled modules use no resources.";
+            font-size: 11px;
+            color: #888888;
+            wrap: word-wrap;
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 4px;
+
+                for row in modules: Rectangle {
+                    background: #202020;
+                    border-radius: 6px;
+
+                    HorizontalBox {
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+
+                            Text {
+                                text: row.display_name;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: #e0e0e0;
+                            }
+
+                            Text {
+                                text: row.description;
+                                font-size: 11px;
+                                color: #888888;
+                                wrap: word-wrap;
+                            }
+
+                            if row.enabled && !row.running: Text {
+                                text: "Failed to start - check permissions or a conflicting hotkey.";
+                                font-size: 11px;
+                                color: #d97757;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        Switch {
+                            checked: row.enabled;
+                            toggled => {
+                                toggle-module(row.id, self.checked);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                }
+
+                Text {
+                    text: "Tray Tooltip";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: #e0e0e0;
+                }
+
+                Text {
+                    text: "Choose what shows when you hover the tray icon. Requires System Monitor to be on.";
+                    font-size: 11px;
+                    color: #888888;
+                    wrap: word-wrap;
+                }
+
+                for readout in tray_readouts: HorizontalBox {
+                    padding: 0px;
+
+                    CheckBox {
+                        text: readout.label;
+                        checked: readout.enabled;
+                        toggled => {
+                            toggle-tray-readout(readout.key, self.checked);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -6,10 +6,43 @@ mod tray_menu {
     include!("../../ui/src/tray_menu.rs");
 }
 
+use slint::Model;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 use vorssaint_core::registry::ModuleRegistry;
 use vorssaint_core::settings::{self, Settings};
+
+/// The mixer panel plus a persistent `sessions` model, held across polls so
+/// refreshing it updates existing rows in place (`VecModel::set_row_data`)
+/// instead of replacing the whole model - a full replace tears down and
+/// recreates every row's widgets, which was silently wiping out whatever
+/// the user was mid-typing into a per-app volume box on the next poll tick.
+struct MixerWindowState {
+    window: VolumeMixerWindow,
+    sessions_model: Rc<slint::VecModel<AudioSessionRow>>,
+}
+
+/// Modules with a dashboard tile. window_snap and switcher are hotkey-only -
+/// they have nothing to show and are configured from Settings alone.
+const DASHBOARD_MODULES: &[&str] = &[
+    "sys_monitor",
+    "volume_mixer",
+    "clipboard",
+    "wsl_monitor",
+    "capture",
+    "display_control",
+];
+
+/// Stats the user can opt into showing in the tray icon's hover tooltip -
+/// all sourced from sys_monitor, in Settings' checkbox display order.
+const TRAY_READOUTS: &[(&str, &str)] = &[
+    ("cpu", "CPU usage"),
+    ("ram", "RAM usage"),
+    ("gpu", "GPU usage + temperature (NVIDIA only)"),
+    ("net", "Network speed"),
+    ("disk", "Disk usage"),
+];
 
 fn main() {
     let settings = Rc::new(RefCell::new(settings::load()));
@@ -18,42 +51,134 @@ fn main() {
         .borrow_mut()
         .init_enabled(&settings.borrow().modules);
 
-    let tray = tray_menu::build();
+    let tray = Rc::new(tray_menu::build());
 
     let window = MainWindow::new().expect("failed to create main window");
-    refresh_rows(&window, &registry.borrow(), &settings.borrow());
+    let displays_model = Rc::new(slint::VecModel::<DisplayRow>::default());
+    window.set_displays(displays_model.clone().into());
+    refresh_dashboard(&window, &displays_model, &registry.borrow());
+
+    let settings_window = Rc::new(RefCell::new(None::<SettingsWindow>));
+    let mixer_window = Rc::new(RefCell::new(None::<MixerWindowState>));
 
     {
         let registry = registry.clone();
         let settings = settings.clone();
         let window_weak = window.as_weak();
-        window.on_toggle_module(move |id, enabled| {
-            let mut registry = registry.borrow_mut();
-            // The switch always reflects the user's intent, even if the module
-            // itself failed to actually start - the "running"/"stopped" label
-            // in refresh_rows shows the real state, so a failure here doesn't
-            // masquerade as "your click did nothing".
-            if let Err(e) = registry.set_enabled(id.as_str(), enabled) {
-                eprintln!("vorssaint-win: {e}");
-            }
-            settings.borrow_mut().modules.set(id.as_str(), enabled);
-            if let Err(e) = settings::save(&settings.borrow()) {
-                eprintln!("vorssaint-win: failed to save settings: {e}");
-            }
-            if let Some(window) = window_weak.upgrade() {
-                refresh_rows(&window, &registry, &settings.borrow());
+        let displays_model = displays_model.clone();
+        let settings_window = settings_window.clone();
+        window.on_open_settings(move || {
+            open_settings_window(
+                &registry,
+                &settings,
+                &window_weak,
+                &displays_model,
+                &settings_window,
+            );
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        let settings = settings.clone();
+        let mixer_window = mixer_window.clone();
+        window.on_open_volume_mixer(move || {
+            open_volume_mixer_window(&registry, &settings, &mixer_window);
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_copy_clipboard_entry(move |text| {
+            if let Some(clipboard) = registry
+                .borrow()
+                .get_as::<clipboard::Clipboard>("clipboard")
+            {
+                if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
+                    eprintln!("vorssaint-win: {e}");
+                }
             }
         });
     }
 
-    let timer = slint::Timer::default();
+    {
+        let registry = registry.clone();
+        window.on_set_master_volume(move |level| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                if let Err(e) = mixer.set_master_volume(level) {
+                    eprintln!("vorssaint-win: {e}");
+                }
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_toggle_master_mute(move |muted| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                if let Err(e) = mixer.set_master_muted(muted) {
+                    eprintln!("vorssaint-win: {e}");
+                }
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_capture_now(move || {
+            if let Some(capture) = registry.borrow().get_as::<capture::Capture>("capture") {
+                capture.capture_now();
+            }
+        });
+    }
+
+    window.on_open_captures_folder({
+        let window_weak = window.as_weak();
+        move || {
+            if let Some(window) = window_weak.upgrade() {
+                let path = window.get_last_capture_path();
+                if let Some(parent) = std::path::Path::new(path.as_str()).parent() {
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg(parent)
+                        .spawn();
+                }
+            }
+        }
+    });
+
+    {
+        let registry = registry.clone();
+        window.on_set_display_brightness(move |id, fraction| {
+            apply_display_value(&registry, id as usize, fraction, true);
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_set_display_contrast(move |id, fraction| {
+            apply_display_value(&registry, id as usize, fraction, false);
+        });
+    }
+
+    let tray_timer = slint::Timer::default();
     {
         let window_weak = window.as_weak();
         let show_id = tray.show_id.clone();
+        let settings_id = tray.settings_id.clone();
         let quit_id = tray.quit_id.clone();
-        timer.start(
+        let registry = registry.clone();
+        let settings = settings.clone();
+        let settings_window = settings_window.clone();
+        let displays_model = displays_model.clone();
+        tray_timer.start(
             slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(200),
+            Duration::from_millis(200),
             move || {
                 while let Ok(event) = tray_menu::menu_event_receiver().try_recv() {
                     if event.id.0 == quit_id {
@@ -62,8 +187,49 @@ fn main() {
                         if let Some(window) = window_weak.upgrade() {
                             let _ = window.show();
                         }
+                    } else if event.id.0 == settings_id {
+                        open_settings_window(
+                            &registry,
+                            &settings,
+                            &window_weak,
+                            &displays_model,
+                            &settings_window,
+                        );
                     }
                 }
+            },
+        );
+    }
+
+    // Dashboard tiles show live data at all times (unlike the earlier
+    // click-to-expand design) - this refreshes every enabled/running
+    // panel-having module's tile on each tick, not just one. The mixer
+    // panel, if open, gets the same treatment.
+    let panel_timer = slint::Timer::default();
+    {
+        let window_weak = window.as_weak();
+        let registry = registry.clone();
+        let settings = settings.clone();
+        let mixer_window = mixer_window.clone();
+        let tray = tray.clone();
+        let displays_model = displays_model.clone();
+        panel_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(500),
+            move || {
+                if let Some(window) = window_weak.upgrade() {
+                    refresh_dashboard(&window, &displays_model, &registry.borrow());
+                }
+                if let Some(state) = mixer_window.borrow().as_ref() {
+                    refresh_mixer_window(state, &registry.borrow(), &settings.borrow());
+                }
+                let stats = registry
+                    .borrow()
+                    .get_as::<sys_monitor::SysMonitor>("sys_monitor")
+                    .filter(|_| registry.borrow().is_running("sys_monitor"))
+                    .and_then(|m| m.current());
+                let tooltip = build_tray_tooltip(stats.as_ref(), &settings.borrow().tray_readouts);
+                let _ = tray.tray_icon.set_tooltip(Some(tooltip));
             },
         );
     }
@@ -75,17 +241,510 @@ fn main() {
     drop(tray);
 }
 
-fn refresh_rows(window: &MainWindow, registry: &ModuleRegistry, settings: &Settings) {
+/// Shows the settings window, creating it on first use. Held in `slot` so
+/// repeated opens (tray menu or the dashboard's Settings button) reuse the
+/// same window instead of leaking a new one every click.
+fn open_settings_window(
+    registry: &Rc<RefCell<ModuleRegistry>>,
+    settings: &Rc<RefCell<Settings>>,
+    main_window_weak: &slint::Weak<MainWindow>,
+    displays_model: &Rc<slint::VecModel<DisplayRow>>,
+    slot: &Rc<RefCell<Option<SettingsWindow>>>,
+) {
+    let mut slot_ref = slot.borrow_mut();
+    if let Some(existing) = slot_ref.as_ref() {
+        refresh_settings_rows(existing, &registry.borrow(), &settings.borrow());
+        let _ = existing.show();
+        return;
+    }
+
+    let settings_window = SettingsWindow::new().expect("failed to create settings window");
+    refresh_settings_rows(&settings_window, &registry.borrow(), &settings.borrow());
+
+    {
+        let registry = registry.clone();
+        let settings = settings.clone();
+        let main_window_weak = main_window_weak.clone();
+        let displays_model = displays_model.clone();
+        let slot = slot.clone();
+        settings_window.on_toggle_module(move |id, enabled| {
+            let mut registry = registry.borrow_mut();
+            // The switch always reflects the user's intent, even if the
+            // module itself failed to actually start - the "Failed to
+            // start" hint shows the real state, so a failure here doesn't
+            // masquerade as "your click did nothing".
+            if let Err(e) = registry.set_enabled(id.as_str(), enabled) {
+                eprintln!("vorssaint-win: {e}");
+            }
+            settings.borrow_mut().modules.set(id.as_str(), enabled);
+            if let Err(e) = settings::save(&settings.borrow()) {
+                eprintln!("vorssaint-win: failed to save settings: {e}");
+            }
+            if let Some(settings_window) = slot.borrow().as_ref() {
+                refresh_settings_rows(settings_window, &registry, &settings.borrow());
+            }
+            if let Some(main_window) = main_window_weak.upgrade() {
+                refresh_dashboard(&main_window, &displays_model, &registry);
+            }
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let registry = registry.clone();
+        let slot = slot.clone();
+        settings_window.on_toggle_tray_readout(move |key, enabled| {
+            settings
+                .borrow_mut()
+                .set_tray_readout_enabled(key.as_str(), enabled);
+            if let Err(e) = settings::save(&settings.borrow()) {
+                eprintln!("vorssaint-win: failed to save settings: {e}");
+            }
+            if let Some(settings_window) = slot.borrow().as_ref() {
+                refresh_settings_rows(settings_window, &registry.borrow(), &settings.borrow());
+            }
+        });
+    }
+
+    let _ = settings_window.show();
+    *slot_ref = Some(settings_window);
+}
+
+/// Shows the volume mixer panel, creating it on first use - same
+/// reuse-the-existing-window pattern as `open_settings_window`.
+fn open_volume_mixer_window(
+    registry: &Rc<RefCell<ModuleRegistry>>,
+    settings: &Rc<RefCell<Settings>>,
+    slot: &Rc<RefCell<Option<MixerWindowState>>>,
+) {
+    let mut slot_ref = slot.borrow_mut();
+    if let Some(existing) = slot_ref.as_ref() {
+        refresh_mixer_window(existing, &registry.borrow(), &settings.borrow());
+        let _ = existing.window.show();
+        return;
+    }
+
+    let mixer_window = VolumeMixerWindow::new().expect("failed to create volume mixer window");
+    let sessions_model = Rc::new(slint::VecModel::default());
+    mixer_window.set_sessions(sessions_model.clone().into());
+
+    {
+        let registry = registry.clone();
+        mixer_window.on_set_master_volume(move |level| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                if let Err(e) = mixer.set_master_volume(level) {
+                    eprintln!("vorssaint-win: {e}");
+                }
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        mixer_window.on_toggle_master_mute(move |muted| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                if let Err(e) = mixer.set_master_muted(muted) {
+                    eprintln!("vorssaint-win: {e}");
+                }
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        mixer_window.on_set_volume(move |pid, level| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                if let Err(e) = mixer.set_volume(pid as u32, level) {
+                    eprintln!("vorssaint-win: {e}");
+                }
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        mixer_window.on_toggle_mute(move |pid, muted| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                if let Err(e) = mixer.set_muted(pid as u32, muted) {
+                    eprintln!("vorssaint-win: {e}");
+                }
+            }
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let slot = slot.clone();
+        let registry = registry.clone();
+        mixer_window.on_set_hidden(move |process_name, hidden| {
+            settings
+                .borrow_mut()
+                .set_volume_app_hidden(process_name.as_str(), hidden);
+            if let Err(e) = settings::save(&settings.borrow()) {
+                eprintln!("vorssaint-win: failed to save settings: {e}");
+            }
+            if let Some(mixer_window) = slot.borrow().as_ref() {
+                refresh_mixer_window(mixer_window, &registry.borrow(), &settings.borrow());
+            }
+        });
+    }
+
+    let _ = mixer_window.show();
+    let state = MixerWindowState {
+        window: mixer_window,
+        sessions_model,
+    };
+    refresh_mixer_window(&state, &registry.borrow(), &settings.borrow());
+    *slot_ref = Some(state);
+}
+
+fn refresh_mixer_window(state: &MixerWindowState, registry: &ModuleRegistry, settings: &Settings) {
+    let Some(mixer) = registry.get_as::<volume_mixer::VolumeMixer>("volume_mixer") else {
+        return;
+    };
+    if !registry.is_running("volume_mixer") {
+        return;
+    }
+    match mixer.snapshot() {
+        Ok(snapshot) => {
+            state.window.set_master_volume(snapshot.master_volume);
+            state.window.set_master_muted(snapshot.master_muted);
+
+            let mut visible = Vec::new();
+            let mut hidden = Vec::new();
+            for s in snapshot.sessions {
+                let row = AudioSessionRow {
+                    pid: s.pid as i32,
+                    process_name: s.process_name.clone().into(),
+                    display_name: s.display_name.into(),
+                    volume: s.volume,
+                    muted: s.muted,
+                };
+                if settings.is_volume_app_hidden(&s.process_name) {
+                    hidden.push(row);
+                } else {
+                    visible.push(row);
+                }
+            }
+            // Updates existing rows in place and only adds/removes rows
+            // whose pid actually appeared/disappeared - see
+            // `MixerWindowState`'s doc comment for why this matters.
+            sync_audio_sessions(&state.sessions_model, visible);
+            state
+                .window
+                .set_hidden_sessions(Rc::new(slint::VecModel::from(hidden)).into());
+        }
+        Err(e) => eprintln!("vorssaint-win: {e}"),
+    }
+}
+
+/// Reconciles `model` (by `pid`) to `new_rows` using row-level updates
+/// (`set_row_data`/`push`/`remove`) instead of a full replace. A full
+/// replace (`VecModel::set_vec` or swapping in a new model) fires a model
+/// "reset", which tears down and recreates every row's widgets - including
+/// a per-app volume box the user might be mid-typing into. Row order isn't
+/// preserved on reshuffle (new sessions are appended), which is an
+/// acceptable tradeoff for keeping existing rows' widgets alive.
+fn sync_audio_sessions(model: &slint::VecModel<AudioSessionRow>, new_rows: Vec<AudioSessionRow>) {
+    let mut i = 0;
+    while i < model.row_count() {
+        let pid = model.row_data(i).map(|r| r.pid);
+        let still_present = pid
+            .map(|pid| new_rows.iter().any(|r| r.pid == pid))
+            .unwrap_or(false);
+        if still_present {
+            i += 1;
+        } else {
+            model.remove(i);
+        }
+    }
+
+    for new_row in new_rows {
+        let existing_index = (0..model.row_count())
+            .find(|&i| model.row_data(i).map(|r| r.pid) == Some(new_row.pid));
+        match existing_index {
+            Some(index) => {
+                let existing = model.row_data(index).expect("index in range");
+                if existing.volume != new_row.volume
+                    || existing.muted != new_row.muted
+                    || existing.display_name != new_row.display_name
+                {
+                    model.set_row_data(index, new_row);
+                }
+            }
+            None => model.push(new_row),
+        }
+    }
+}
+
+fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, settings: &Settings) {
     let rows: Vec<ModuleRow> = registry
         .names()
         .map(|name| ModuleRow {
             id: name.into(),
             display_name: display_name(name).into(),
+            description: description(name).into(),
             enabled: settings.modules.get(name),
             running: registry.is_running(name),
         })
         .collect();
     window.set_modules(Rc::new(slint::VecModel::from(rows)).into());
+
+    let readouts: Vec<TrayReadoutRow> = TRAY_READOUTS
+        .iter()
+        .map(|(key, label)| TrayReadoutRow {
+            key: (*key).into(),
+            label: (*label).into(),
+            enabled: settings.is_tray_readout_enabled(key),
+        })
+        .collect();
+    window.set_tray_readouts(Rc::new(slint::VecModel::from(readouts)).into());
+}
+
+/// Builds the tray icon's hover tooltip from whichever stats the user
+/// enabled in Settings. `None` stats (sys_monitor disabled or hasn't
+/// sampled yet) just gets the app name. Windows' own tray tooltip buffer
+/// caps around 128 UTF-16 characters (see `tray-icon`'s Windows backend),
+/// so this stays well under that rather than relying on silent truncation.
+fn build_tray_tooltip(stats: Option<&sys_monitor::SystemStats>, enabled: &[String]) -> String {
+    let mut lines = vec!["Vorssaint".to_string()];
+
+    if let Some(stats) = stats {
+        for key in enabled {
+            match key.as_str() {
+                "cpu" => lines.push(format!("CPU  {:.0}%", stats.cpu_percent)),
+                "ram" => lines.push(format!(
+                    "RAM  {:.1} / {:.1} GB",
+                    stats.ram_used_bytes as f64 / GIB,
+                    stats.ram_total_bytes as f64 / GIB
+                )),
+                "gpu" if stats.gpu.available => lines.push(format!(
+                    "GPU  {:.0}%  {:.0}\u{b0}C",
+                    stats.gpu.percent, stats.gpu.temp_c
+                )),
+                "net" => lines.push(format!(
+                    "Net  \u{2193}{:.0} KB/s  \u{2191}{:.0} KB/s",
+                    stats.network.down_bytes_per_sec / KIB,
+                    stats.network.up_bytes_per_sec / KIB
+                )),
+                "disk" => lines.push(format!(
+                    "Disk  {:.1} / {:.1} GB",
+                    stats.disk.used_bytes as f64 / GIB,
+                    stats.disk.total_bytes as f64 / GIB
+                )),
+                _ => {}
+            }
+        }
+    }
+
+    let joined = lines.join("\n");
+    if joined.chars().count() > 120 {
+        joined.chars().take(117).collect::<String>() + "..."
+    } else {
+        joined
+    }
+}
+
+/// GiB (2^30), matching how RAM/disk capacity and Windows itself report
+/// sizes - dividing by 1e9 makes real capacities read as inflated (see
+/// sys_monitor's history: a 32 GB kit read as ~34 GB before this was fixed
+/// there).
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+const MIB: f64 = 1024.0 * 1024.0;
+const KIB: f64 = 1024.0;
+
+/// Refreshes every dashboard tile that's currently running, and the
+/// per-module `show_*` flags that control whether its tile is visible at
+/// all. Modules without a dashboard tile (window_snap, switcher) never
+/// appear here - they're Settings-only.
+fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<DisplayRow>, registry: &ModuleRegistry) {
+    window.set_show_sys_monitor(registry.is_running("sys_monitor"));
+    window.set_show_volume_mixer(registry.is_running("volume_mixer"));
+    window.set_show_clipboard(registry.is_running("clipboard"));
+    window.set_show_wsl_monitor(registry.is_running("wsl_monitor"));
+    window.set_show_capture(registry.is_running("capture"));
+    window.set_show_display_control(registry.is_running("display_control"));
+    window.set_nothing_enabled(
+        !DASHBOARD_MODULES
+            .iter()
+            .any(|name| registry.is_running(name)),
+    );
+
+    if let Some(monitor) = registry.get_as::<sys_monitor::SysMonitor>("sys_monitor") {
+        if registry.is_running("sys_monitor") {
+            if let Some(stats) = monitor.current() {
+                window.set_system_stats(SystemStatsRow {
+                    cpu_percent: stats.cpu_percent,
+                    ram_used_gb: (stats.ram_used_bytes as f64 / GIB) as f32,
+                    ram_total_gb: (stats.ram_total_bytes as f64 / GIB) as f32,
+                    gpu_available: stats.gpu.available,
+                    gpu_percent: stats.gpu.percent,
+                    gpu_temp_c: stats.gpu.temp_c,
+                    net_down_kbps: (stats.network.down_bytes_per_sec / KIB) as f32,
+                    net_up_kbps: (stats.network.up_bytes_per_sec / KIB) as f32,
+                    disk_used_gb: (stats.disk.used_bytes as f64 / GIB) as f32,
+                    disk_total_gb: (stats.disk.total_bytes as f64 / GIB) as f32,
+                    disk_read_mbps: (stats.disk.read_bytes_per_sec / MIB) as f32,
+                    disk_write_mbps: (stats.disk.write_bytes_per_sec / MIB) as f32,
+                });
+            }
+        }
+    }
+
+    if registry.is_running("volume_mixer") {
+        if let Some(mixer) = registry.get_as::<volume_mixer::VolumeMixer>("volume_mixer") {
+            match mixer.snapshot() {
+                Ok(snapshot) => {
+                    window.set_master_volume(snapshot.master_volume);
+                    window.set_master_muted(snapshot.master_muted);
+                    let rows: Vec<VolumeSessionRow> = snapshot
+                        .sessions
+                        .into_iter()
+                        .map(|s| VolumeSessionRow {
+                            pid: s.pid as i32,
+                            display_name: s.display_name.into(),
+                            volume: s.volume,
+                            muted: s.muted,
+                        })
+                        .collect();
+                    window.set_volume_sessions(Rc::new(slint::VecModel::from(rows)).into());
+                }
+                Err(e) => eprintln!("vorssaint-win: {e}"),
+            }
+        }
+    }
+
+    if registry.is_running("clipboard") {
+        if let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") {
+            let history: Vec<slint::SharedString> = clipboard
+                .history_snapshot()
+                .into_iter()
+                .map(Into::into)
+                .collect();
+            window.set_clipboard_history(Rc::new(slint::VecModel::from(history)).into());
+        }
+    }
+
+    if registry.is_running("wsl_monitor") {
+        if let Some(monitor) = registry.get_as::<wsl_monitor::WslMonitor>("wsl_monitor") {
+            let rows: Vec<WslDistroRow> = monitor
+                .current()
+                .into_iter()
+                .map(|d| WslDistroRow {
+                    name: d.name.into(),
+                    cpu_percent: d.cpu_percent,
+                    ram_used_mb: d.ram_used_kb as f32 / 1024.0,
+                    ram_total_mb: d.ram_total_kb as f32 / 1024.0,
+                    disk_used_gb: (d.disk_used_bytes as f64 / GIB) as f32,
+                    disk_total_gb: (d.disk_total_bytes as f64 / GIB) as f32,
+                })
+                .collect();
+            window.set_wsl_distros(Rc::new(slint::VecModel::from(rows)).into());
+        }
+    }
+
+    if registry.is_running("capture") {
+        if let Some(capture) = registry.get_as::<capture::Capture>("capture") {
+            let path = capture
+                .last_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            window.set_last_capture_path(path.into());
+        }
+    }
+
+    if registry.is_running("display_control") {
+        if let Some(display) = registry.get_as::<display_control::DisplayControl>("display_control") {
+            // Cheap - just a mutex read against the poller thread's cache,
+            // not a live DDC/CI call. See display_control's poller.
+            let rows: Vec<DisplayRow> = display
+                .list_monitors()
+                .into_iter()
+                .map(|m| DisplayRow {
+                    id: m.id as i32,
+                    name: m.name.into(),
+                    brightness_available: m.brightness.is_some(),
+                    brightness_fraction: m.brightness.map(|r| r.fraction()).unwrap_or(0.0),
+                    contrast_available: m.contrast.is_some(),
+                    contrast_fraction: m.contrast.map(|r| r.fraction()).unwrap_or(0.0),
+                })
+                .collect();
+            // Updates existing rows in place rather than replacing the
+            // whole model - same reasoning as `sync_audio_sessions`, so a
+            // slider drag doesn't get interrupted by the next poll tick.
+            sync_display_rows(displays_model, rows);
+        }
+    }
+}
+
+/// Converts a slider's 0.0-1.0 fraction to the monitor's own raw VCP range
+/// (from the last poll) and fires the change off - `set_brightness`/
+/// `set_contrast` are fire-and-forget by design, see display_control's
+/// poller for why.
+fn apply_display_value(registry: &Rc<RefCell<ModuleRegistry>>, id: usize, fraction: f32, brightness: bool) {
+    let registry = registry.borrow();
+    let Some(display) = registry.get_as::<display_control::DisplayControl>("display_control") else {
+        return;
+    };
+    let Some(monitor) = display.list_monitors().into_iter().find(|m| m.id == id) else {
+        return;
+    };
+    let Some(range) = (if brightness { monitor.brightness } else { monitor.contrast }) else {
+        return;
+    };
+    let raw = range.from_fraction(fraction);
+    if brightness {
+        display.set_brightness(id, raw);
+    } else {
+        display.set_contrast(id, raw);
+    }
+}
+
+/// Reconciles `model` (by `id`) to `new_rows` using row-level updates
+/// instead of a full replace - see `sync_audio_sessions`'s doc comment for
+/// why a full replace is the thing being avoided here.
+fn sync_display_rows(model: &slint::VecModel<DisplayRow>, new_rows: Vec<DisplayRow>) {
+    let mut i = 0;
+    while i < model.row_count() {
+        let id = model.row_data(i).map(|r| r.id);
+        let still_present = id.map(|id| new_rows.iter().any(|r| r.id == id)).unwrap_or(false);
+        if still_present {
+            i += 1;
+        } else {
+            model.remove(i);
+        }
+    }
+
+    for new_row in new_rows {
+        let existing_index =
+            (0..model.row_count()).find(|&i| model.row_data(i).map(|r| r.id) == Some(new_row.id));
+        match existing_index {
+            Some(index) => {
+                let existing = model.row_data(index).expect("index in range");
+                if existing.name != new_row.name
+                    || existing.brightness_available != new_row.brightness_available
+                    || existing.brightness_fraction != new_row.brightness_fraction
+                    || existing.contrast_available != new_row.contrast_available
+                    || existing.contrast_fraction != new_row.contrast_fraction
+                {
+                    model.set_row_data(index, new_row);
+                }
+            }
+            None => model.push(new_row),
+        }
+    }
 }
 
 fn display_name(id: &str) -> &'static str {
@@ -97,6 +756,21 @@ fn display_name(id: &str) -> &'static str {
         "switcher" => "App Switcher",
         "capture" => "Screen Capture",
         "wsl_monitor" => "WSL Monitor",
+        "display_control" => "Display Brightness/Contrast",
         _ => "Unknown Module",
+    }
+}
+
+fn description(id: &str) -> &'static str {
+    match id {
+        "clipboard" => "Keeps a history of copied text you can click to paste again.",
+        "volume_mixer" => "Master volume on the dashboard; per-app sliders and mute in the mixer panel.",
+        "sys_monitor" => "Live CPU, RAM, disk, network, and NVIDIA GPU usage.",
+        "window_snap" => "Snap the focused window to a screen half with a hotkey.",
+        "switcher" => "Cycle recently used windows with a hotkey.",
+        "capture" => "Capture the primary monitor to a PNG with a hotkey or a button.",
+        "wsl_monitor" => "CPU, RAM, and disk usage for your running WSL distros.",
+        "display_control" => "Per-monitor brightness and contrast over DDC/CI. Reliability varies by monitor - off by default.",
+        _ => "",
     }
 }
