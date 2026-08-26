@@ -5714,6 +5714,7 @@ name = "volume_mixer"
 version = "0.1.0"
 dependencies = [
  "vorssaint-module-api",
+ "windows",
 ]
 
 [[package]]
