@@ -5080,7 +5080,9 @@ dependencies = [
 name = "switcher"
 version = "0.1.0"
 dependencies = [
+ "vorssaint-hotkeys",
  "vorssaint-module-api",
+ "windows",
 ]
 
 [[package]]
