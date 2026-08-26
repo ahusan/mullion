@@ -32,9 +32,9 @@ pub trait Module: Send {
     fn shutdown(&mut self);
     fn is_running(&self) -> bool;
 
-    /// Per-module settings UI, wired up once the settings-panel UI layer lands.
-    /// Placeholder return type until then; modules can leave this unimplemented.
-    fn settings_panel(&self) -> Option<()> {
-        None
-    }
+    /// Lets `core` (the one place allowed to depend on every module crate)
+    /// downcast a `Box<dyn Module>` back to its concrete type to read
+    /// module-specific data for its UI panel, without `module-api` itself
+    /// having to know every module's data shape. Always `{ self }`.
+    fn as_any(&self) -> &dyn std::any::Any;
 }

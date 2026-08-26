@@ -31,7 +31,7 @@ impl Default for Clipboard {
 }
 
 impl Clipboard {
-    /// Most-recent-first snapshot of captured clipboard text, for a future
+    /// Most-recent-first snapshot of captured clipboard text, for the
     /// history panel UI.
     pub fn history_snapshot(&self) -> Vec<String> {
         self.history
@@ -41,9 +41,25 @@ impl Clipboard {
             .map(str::to_owned)
             .collect()
     }
+
+    /// Copies `text` back to the system clipboard - the history panel's
+    /// "click an entry to copy it" action.
+    #[cfg(windows)]
+    pub fn copy_to_clipboard(&self, text: &str) -> Result<(), ModuleError> {
+        win32::set_clipboard_text(text)
+    }
+
+    #[cfg(not(windows))]
+    pub fn copy_to_clipboard(&self, _text: &str) -> Result<(), ModuleError> {
+        Err(ModuleError("clipboard is Windows-only".to_string()))
+    }
 }
 
 impl Module for Clipboard {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn name(&self) -> &'static str {
         "clipboard"
     }

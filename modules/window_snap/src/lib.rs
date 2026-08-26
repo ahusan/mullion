@@ -17,6 +17,10 @@ pub struct WindowSnap {
 }
 
 impl Module for WindowSnap {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn name(&self) -> &'static str {
         "window_snap"
     }

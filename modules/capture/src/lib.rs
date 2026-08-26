@@ -27,7 +27,37 @@ fn default_output_dir() -> PathBuf {
         .join("Vorssaint Captures")
 }
 
+impl Capture {
+    /// The capture panel's "Capture now" button.
+    #[cfg(windows)]
+    pub fn capture_now(&self) {
+        if let Some(handle) = &self.handle {
+            handle.trigger();
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn capture_now(&self) {}
+
+    /// Path of the most recent capture, for the panel to show/link to.
+    #[cfg(windows)]
+    pub fn last_path(&self) -> Option<PathBuf> {
+        self.handle
+            .as_ref()
+            .and_then(win32::CaptureHandle::last_path)
+    }
+
+    #[cfg(not(windows))]
+    pub fn last_path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
 impl Module for Capture {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn name(&self) -> &'static str {
         "capture"
     }

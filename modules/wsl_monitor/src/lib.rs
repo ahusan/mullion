@@ -44,6 +44,10 @@ impl WslMonitor {
 }
 
 impl Module for WslMonitor {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn name(&self) -> &'static str {
         "wsl_monitor"
     }

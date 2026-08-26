@@ -1,6 +1,7 @@
 use crate::paths::capture_file_path;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use vorssaint_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
 use vorssaint_module_api::ModuleError;
@@ -30,29 +31,57 @@ use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTIT
 const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct CaptureHandle {
+    output_dir: PathBuf,
+    last_path: Arc<Mutex<Option<PathBuf>>>,
     // Never read directly - keeping it alive is what keeps the hotkey registered.
     #[allow(dead_code)]
     hotkey: HotkeyHandle,
 }
 
-/// Registers the capture hotkey. Each press spawns its own short-lived
-/// thread that does the whole WinRT/D3D11 capture pipeline and exits -
-/// mirroring volume_mixer's "fresh thread per action" approach, since (like
-/// COM) WinRT activation is apartment/thread-sensitive and a brand-new
-/// thread starts with no inherited state to conflict with.
-pub fn spawn(hotkeys: &HotkeyManager, output_dir: PathBuf) -> Result<CaptureHandle, ModuleError> {
-    let hotkey = hotkeys.register(Modifiers::ctrl_alt_win(), b'C' as u32, move || {
-        let output_dir = output_dir.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = capture_primary_monitor(&output_dir) {
-                eprintln!("capture: {e}");
-            }
-        });
-    })?;
-    Ok(CaptureHandle { hotkey })
+impl CaptureHandle {
+    /// Path of the most recent successful capture (hotkey- or UI-triggered),
+    /// for the capture panel to show/link to. `None` until the first one.
+    pub fn last_path(&self) -> Option<PathBuf> {
+        self.last_path.lock().unwrap().clone()
+    }
+
+    /// The capture panel's "Capture now" button - same fresh-thread pipeline
+    /// the hotkey uses, just triggered directly instead of via a keypress.
+    pub fn trigger(&self) {
+        spawn_capture(self.output_dir.clone(), self.last_path.clone());
+    }
 }
 
-fn capture_primary_monitor(output_dir: &Path) -> Result<(), ModuleError> {
+/// Registers the capture hotkey. Each press (or `CaptureHandle::trigger()`)
+/// spawns its own short-lived thread that does the whole WinRT/D3D11
+/// capture pipeline and exits - mirroring volume_mixer's "fresh thread per
+/// action" approach, since (like COM) WinRT activation is apartment/thread-
+/// sensitive and a brand-new thread starts with no inherited state to
+/// conflict with.
+pub fn spawn(hotkeys: &HotkeyManager, output_dir: PathBuf) -> Result<CaptureHandle, ModuleError> {
+    let last_path = Arc::new(Mutex::new(None));
+    let hotkey = {
+        let output_dir = output_dir.clone();
+        let last_path = last_path.clone();
+        hotkeys.register(Modifiers::ctrl_alt_win(), b'C' as u32, move || {
+            spawn_capture(output_dir.clone(), last_path.clone());
+        })?
+    };
+    Ok(CaptureHandle {
+        output_dir,
+        last_path,
+        hotkey,
+    })
+}
+
+fn spawn_capture(output_dir: PathBuf, last_path: Arc<Mutex<Option<PathBuf>>>) {
+    std::thread::spawn(move || match capture_primary_monitor(&output_dir) {
+        Ok(path) => *last_path.lock().unwrap() = Some(path),
+        Err(e) => eprintln!("capture: {e}"),
+    });
+}
+
+fn capture_primary_monitor(output_dir: &Path) -> Result<PathBuf, ModuleError> {
     unsafe {
         RoInitialize(RO_INIT_MULTITHREADED)
             .map_err(|e| ModuleError(format!("RoInitialize failed: {e}")))?;
@@ -62,7 +91,7 @@ fn capture_primary_monitor(output_dir: &Path) -> Result<(), ModuleError> {
     }
 }
 
-unsafe fn capture_primary_monitor_inner(output_dir: &Path) -> Result<(), ModuleError> {
+unsafe fn capture_primary_monitor_inner(output_dir: &Path) -> Result<PathBuf, ModuleError> {
     let mut device: Option<ID3D11Device> = None;
     let mut context: Option<ID3D11DeviceContext> = None;
     D3D11CreateDevice(
@@ -197,7 +226,7 @@ unsafe fn capture_primary_monitor_inner(output_dir: &Path) -> Result<(), ModuleE
     #[cfg(debug_assertions)]
     eprintln!("capture: saved {}", path.display());
 
-    Ok(())
+    Ok(path)
 }
 
 /// Copies a mapped BGRA staging texture into a tightly-packed RGBA buffer,

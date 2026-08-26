@@ -66,6 +66,20 @@ impl ModuleRegistry {
             .unwrap_or(false)
     }
 
+    /// Downcasts the named module back to its concrete type, for reading
+    /// module-specific data a panel UI needs (e.g. clipboard history,
+    /// active audio sessions) that the generic `Module` trait doesn't - and
+    /// can't, without every module crate's data shape leaking into
+    /// module-api. `None` if the module isn't registered under that name or
+    /// isn't actually a `T`.
+    pub fn get_as<T: 'static>(&self, name: &str) -> Option<&T> {
+        self.modules
+            .iter()
+            .find(|m| m.name() == name)?
+            .as_any()
+            .downcast_ref::<T>()
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.modules.iter().map(|m| m.name())
     }
@@ -82,6 +96,10 @@ mod tests {
     }
 
     impl Module for FakeModule {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
         fn name(&self) -> &'static str {
             self.name
         }
@@ -145,5 +163,34 @@ mod tests {
     fn set_enabled_unknown_module_errors() {
         let mut registry = ModuleRegistry::new();
         assert!(registry.set_enabled("nope", true).is_err());
+    }
+
+    #[test]
+    fn get_as_downcasts_to_the_concrete_type() {
+        let mut registry = ModuleRegistry::new();
+        registry.register(Box::new(FakeModule {
+            name: "clipboard",
+            running: false,
+            fail_init: false,
+        }));
+
+        let module = registry.get_as::<FakeModule>("clipboard");
+        assert!(module.is_some());
+        assert_eq!(module.unwrap().name, "clipboard");
+    }
+
+    #[test]
+    fn get_as_is_none_for_unknown_module_or_wrong_type() {
+        let mut registry = ModuleRegistry::new();
+        registry.register(Box::new(FakeModule {
+            name: "clipboard",
+            running: false,
+            fail_init: false,
+        }));
+
+        assert!(registry.get_as::<FakeModule>("nope").is_none());
+
+        struct OtherModule;
+        assert!(registry.get_as::<OtherModule>("clipboard").is_none());
     }
 }

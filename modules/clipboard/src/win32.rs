@@ -5,13 +5,13 @@ use std::thread::JoinHandle;
 
 use vorssaint_module_api::ModuleError;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, GetClipboardData, OpenClipboard,
-    RemoveClipboardFormatListener,
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
+    RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -141,6 +141,43 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+/// Writes `text` to the system clipboard (for "click a history entry to
+/// copy it back"). This will trigger our own WM_CLIPBOARDUPDATE listener
+/// like any other clipboard change - harmless here, since re-pushing the
+/// same text either no-ops (immediate-repeat dedup) or promotes it back to
+/// the front of history, which is the right behavior for "used again".
+pub fn set_clipboard_text(text: &str) -> Result<(), ModuleError> {
+    unsafe {
+        OpenClipboard(None).map_err(|e| ModuleError(format!("OpenClipboard failed: {e}")))?;
+        let result = set_clipboard_text_inner(text);
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+unsafe fn set_clipboard_text_inner(text: &str) -> Result<(), ModuleError> {
+    EmptyClipboard().map_err(|e| ModuleError(format!("EmptyClipboard failed: {e}")))?;
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let byte_len = std::mem::size_of_val(wide.as_slice());
+    let hglobal = GlobalAlloc(GMEM_MOVEABLE, byte_len)
+        .map_err(|e| ModuleError(format!("GlobalAlloc failed: {e}")))?;
+
+    let ptr = GlobalLock(hglobal) as *mut u16;
+    if ptr.is_null() {
+        let _ = GlobalFree(Some(hglobal));
+        return Err(ModuleError("GlobalLock returned null".to_string()));
+    }
+    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+    let _ = GlobalUnlock(hglobal);
+
+    if let Err(e) = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hglobal.0))) {
+        let _ = GlobalFree(Some(hglobal));
+        return Err(ModuleError(format!("SetClipboardData failed: {e}")));
+    }
+    Ok(())
 }
 
 unsafe fn read_clipboard_text() -> Option<String> {
