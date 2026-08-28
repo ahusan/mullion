@@ -2,6 +2,7 @@ pub mod panel_position;
 pub mod module_trait;
 pub mod registry;
 pub mod settings;
+pub mod sparkline;
 
 use module_trait::Module;
 use registry::ModuleRegistry;

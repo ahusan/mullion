@@ -1,3 +1,4 @@
+mod history;
 mod stats;
 
 #[cfg(windows)]
