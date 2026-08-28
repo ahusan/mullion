@@ -60,6 +60,7 @@ fn main() {
 
     let settings_window = Rc::new(RefCell::new(None::<SettingsWindow>));
     let mixer_window = Rc::new(RefCell::new(None::<MixerWindowState>));
+    let clipboard_window = Rc::new(RefCell::new(None::<ClipboardHistoryWindow>));
 
     {
         let registry = registry.clone();
@@ -89,15 +90,9 @@ fn main() {
 
     {
         let registry = registry.clone();
-        window.on_copy_clipboard_entry(move |text| {
-            if let Some(clipboard) = registry
-                .borrow()
-                .get_as::<clipboard::Clipboard>("clipboard")
-            {
-                if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
-                    eprintln!("vorssaint-win: {e}");
-                }
-            }
+        let clipboard_window = clipboard_window.clone();
+        window.on_open_clipboard_history(move || {
+            open_clipboard_window(&registry, &clipboard_window);
         });
     }
 
@@ -211,6 +206,7 @@ fn main() {
         let registry = registry.clone();
         let settings = settings.clone();
         let mixer_window = mixer_window.clone();
+        let clipboard_window = clipboard_window.clone();
         let tray = tray.clone();
         let displays_model = displays_model.clone();
         panel_timer.start(
@@ -222,6 +218,9 @@ fn main() {
                 }
                 if let Some(state) = mixer_window.borrow().as_ref() {
                     refresh_mixer_window(state, &registry.borrow(), &settings.borrow());
+                }
+                if let Some(clipboard_window) = clipboard_window.borrow().as_ref() {
+                    refresh_clipboard_window(clipboard_window, &registry.borrow());
                 }
                 let stats = registry
                     .borrow()
@@ -450,6 +449,77 @@ fn refresh_mixer_window(state: &MixerWindowState, registry: &ModuleRegistry, set
     }
 }
 
+/// Shows the clipboard history panel, creating it on first use - same
+/// reuse-the-existing-window pattern as `open_settings_window`. Entries are
+/// read-only text, so unlike the mixer panel there's no in-progress typing
+/// to protect - a full model replace on every refresh is fine here.
+fn open_clipboard_window(
+    registry: &Rc<RefCell<ModuleRegistry>>,
+    slot: &Rc<RefCell<Option<ClipboardHistoryWindow>>>,
+) {
+    let mut slot_ref = slot.borrow_mut();
+    if let Some(existing) = slot_ref.as_ref() {
+        refresh_clipboard_window(existing, &registry.borrow());
+        let _ = existing.show();
+        return;
+    }
+
+    let clipboard_window =
+        ClipboardHistoryWindow::new().expect("failed to create clipboard history window");
+    refresh_clipboard_window(&clipboard_window, &registry.borrow());
+
+    {
+        let registry = registry.clone();
+        clipboard_window.on_copy_entry(move |text| {
+            if let Some(clipboard) = registry
+                .borrow()
+                .get_as::<clipboard::Clipboard>("clipboard")
+            {
+                if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
+                    eprintln!("vorssaint-win: {e}");
+                }
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        let slot = slot.clone();
+        clipboard_window.on_clear_history(move || {
+            if let Some(clipboard) = registry
+                .borrow()
+                .get_as::<clipboard::Clipboard>("clipboard")
+            {
+                clipboard.clear_history();
+            }
+            if let Some(clipboard_window) = slot.borrow().as_ref() {
+                refresh_clipboard_window(clipboard_window, &registry.borrow());
+            }
+        });
+    }
+
+    let _ = clipboard_window.show();
+    *slot_ref = Some(clipboard_window);
+}
+
+fn refresh_clipboard_window(window: &ClipboardHistoryWindow, registry: &ModuleRegistry) {
+    let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") else {
+        return;
+    };
+    if !registry.is_running("clipboard") {
+        return;
+    }
+    let rows: Vec<ClipboardEntryRow> = clipboard
+        .history_snapshot()
+        .into_iter()
+        .map(|text| ClipboardEntryRow {
+            display_text: clipboard::display_text(&text, 3000).into(),
+            full_text: text.into(),
+        })
+        .collect();
+    window.set_entries(Rc::new(slint::VecModel::from(rows)).into());
+}
+
 /// Reconciles `model` (by `pid`) to `new_rows` using row-level updates
 /// (`set_row_data`/`push`/`remove`) instead of a full replace. A full
 /// replace (`VecModel::set_vec` or swapping in a new model) fires a model
@@ -628,12 +698,13 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
 
     if registry.is_running("clipboard") {
         if let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") {
-            let history: Vec<slint::SharedString> = clipboard
-                .history_snapshot()
-                .into_iter()
-                .map(Into::into)
-                .collect();
-            window.set_clipboard_history(Rc::new(slint::VecModel::from(history)).into());
+            let history = clipboard.history_snapshot();
+            window.set_clipboard_count(history.len() as i32);
+            let latest = history
+                .first()
+                .map(|text| clipboard::preview(text, 60))
+                .unwrap_or_default();
+            window.set_clipboard_latest_preview(latest.into());
         }
     }
 

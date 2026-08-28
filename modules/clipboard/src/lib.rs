@@ -3,7 +3,7 @@ mod history;
 #[cfg(windows)]
 mod win32;
 
-pub use history::ClipboardHistory;
+pub use history::{display_text, preview, ClipboardHistory};
 
 use std::sync::{Arc, Mutex};
 use vorssaint_module_api::{Module, ModuleError};
@@ -52,6 +52,10 @@ impl Clipboard {
     #[cfg(not(windows))]
     pub fn copy_to_clipboard(&self, _text: &str) -> Result<(), ModuleError> {
         Err(ModuleError("clipboard is Windows-only".to_string()))
+    }
+
+    pub fn clear_history(&self) {
+        self.history.lock().unwrap().clear();
     }
 }
 

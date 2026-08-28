@@ -3,6 +3,8 @@ import { SettingsWindow, ModuleRow, TrayReadoutRow } from "settings_window.slint
 export { SettingsWindow, ModuleRow, TrayReadoutRow }
 import { VolumeMixerWindow, AudioSessionRow } from "volume_mixer_window.slint";
 export { VolumeMixerWindow, AudioSessionRow }
+import { ClipboardHistoryWindow, ClipboardEntryRow } from "clipboard_history_window.slint";
+export { ClipboardHistoryWindow, ClipboardEntryRow }
 
 export struct VolumeSessionRow {
     pid: int,
@@ -86,7 +88,8 @@ export component MainWindow inherits Window {
     in property <bool> show_display_control;
     in property <bool> nothing_enabled;
 
-    in property <[string]> clipboard_history;
+    in property <int> clipboard_count;
+    in property <string> clipboard_latest_preview;
     in property <[VolumeSessionRow]> volume_sessions;
     in property <float> master_volume;
     in property <bool> master_muted;
@@ -95,13 +98,13 @@ export component MainWindow inherits Window {
     in property <string> last_capture_path;
     in property <[DisplayRow]> displays;
 
-    callback copy-clipboard-entry(string);
     callback set-master-volume(float);
     callback toggle-master-mute(bool);
     callback capture-now();
     callback open-captures-folder();
     callback open-settings();
     callback open-volume-mixer();
+    callback open-clipboard-history();
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
 
@@ -222,20 +225,24 @@ export component MainWindow inherits Window {
                     if show-clipboard: DashboardTile {
                         title: "Clipboard History";
 
-                        if clipboard-history.length == 0: EmptyHint {
-                            text: "No clipboard history yet.";
+                        Text {
+                            text: clipboard-count == 0 ? "No clipboard history yet." : clipboard-count + " entries.";
+                            font-size: 11px;
+                            color: #888888;
                         }
 
-                        for entry in clipboard-history: TouchArea {
-                            clicked => {
-                                copy-clipboard-entry(entry);
-                            }
+                        if clipboard-count > 0: Text {
+                            text: clipboard-latest-preview;
+                            font-size: 12px;
+                            color: #e0e0e0;
+                            overflow: elide;
+                            wrap: no-wrap;
+                        }
 
-                            Text {
-                                text: entry;
-                                overflow: elide;
-                                wrap: no-wrap;
-                                color: #e0e0e0;
+                        Button {
+                            text: "Open Clipboard History";
+                            clicked => {
+                                open-clipboard-history();
                             }
                         }
                     }
