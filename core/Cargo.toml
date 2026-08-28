@@ -35,5 +35,6 @@ toml = "1.1.4"
 # (x86_64-pc-windows-gnu/msvc) still gets them since cfg(windows) matches it.
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.24.2"
-slint = "1.17.1"
-windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging"] }
+slint = { version = "1.17.1", features = ["raw-window-handle-06"] }
+windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+raw-window-handle = "0.6"

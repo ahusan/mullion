@@ -266,6 +266,35 @@ fn main() {
         );
     }
 
+    // Polls rather than subclassing the window procedure - simpler, and
+    // consistent with this file's existing Timer-based patterns
+    // (tray_timer, panel_timer). 150ms is imperceptible as a dismiss
+    // delay but cheap to poll.
+    let dismiss_timer = slint::Timer::default();
+    {
+        let window_weak = window.as_weak();
+        dismiss_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(150),
+            move || {
+                let Some(window) = window_weak.upgrade() else {
+                    return;
+                };
+                if !window.window().is_visible() {
+                    return;
+                }
+                let Some(hwnd) = panel_hwnd(&window) else {
+                    return;
+                };
+                let foreground =
+                    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+                if foreground != hwnd {
+                    let _ = window.window().hide();
+                }
+            },
+        );
+    }
+
     slint::run_event_loop_until_quit().expect("event loop failed");
 
     registry.borrow_mut().shutdown_all();
@@ -331,6 +360,21 @@ fn toggle_panel(window: &MainWindow, tray_rect: vorssaint_core::panel_position::
         return;
     }
     position_and_show(window, tray_rect);
+}
+
+/// The panel's own HWND, via Slint's raw-window-handle integration.
+/// Returns `None` before the window has ever been shown (no platform
+/// window exists yet) or on any non-Win32 backend.
+fn panel_hwnd(window: &MainWindow) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle: slint::WindowHandle = window.window().window_handle();
+    let raw = handle.window_handle().ok()?;
+    match raw.as_raw() {
+        RawWindowHandle::Win32(win32) => {
+            Some(windows::Win32::Foundation::HWND(win32.hwnd.get() as *mut core::ffi::c_void))
+        }
+        _ => None,
+    }
 }
 
 /// Shows the settings window, creating it on first use. Held in `slot` so
