@@ -8,13 +8,25 @@ mod pdh;
 #[cfg(windows)]
 mod poller;
 
+pub use history::{memory_pressure, MemoryPressure, SessionTotals};
 pub use stats::{DiskStats, GpuStats, NetworkStats, SystemStats};
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use vorssaint_module_api::{Module, ModuleError};
 
+/// Everything the poller thread updates each tick, behind one lock so a
+/// reader always sees `current`/`history`/`totals` from the same tick
+/// rather than three independently-updated pieces of state.
+#[derive(Default)]
+struct MonitorState {
+    current: Option<SystemStats>,
+    history: VecDeque<SystemStats>,
+    totals: SessionTotals,
+}
+
 pub struct SysMonitor {
-    stats: Arc<Mutex<Option<SystemStats>>>,
+    state: Arc<Mutex<MonitorState>>,
     #[cfg(windows)]
     poller: Option<poller::PollerHandle>,
     #[cfg(not(windows))]
@@ -24,7 +36,7 @@ pub struct SysMonitor {
 impl Default for SysMonitor {
     fn default() -> Self {
         Self {
-            stats: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(MonitorState::default())),
             #[cfg(windows)]
             poller: None,
             #[cfg(not(windows))]
@@ -37,7 +49,19 @@ impl SysMonitor {
     /// Latest CPU/RAM/GPU snapshot, for a future tray display. `None` until
     /// the module has been running long enough for its first sample.
     pub fn current(&self) -> Option<SystemStats> {
-        *self.stats.lock().unwrap()
+        self.state.lock().unwrap().current
+    }
+
+    /// Up to `history::HISTORY_CAPACITY` past samples, oldest-first, for
+    /// sparkline history. Empty until the module has enough ticks behind
+    /// it to have pushed anything.
+    pub fn history(&self) -> Vec<SystemStats> {
+        self.state.lock().unwrap().history.iter().copied().collect()
+    }
+
+    /// Bytes transferred/read/written since the module started.
+    pub fn session_totals(&self) -> SessionTotals {
+        self.state.lock().unwrap().totals
     }
 }
 
@@ -55,7 +79,7 @@ impl Module for SysMonitor {
         if self.poller.is_some() {
             return Ok(());
         }
-        self.poller = Some(poller::spawn(self.stats.clone())?);
+        self.poller = Some(poller::spawn(self.state.clone())?);
         Ok(())
     }
 
@@ -70,7 +94,7 @@ impl Module for SysMonitor {
         if let Some(poller) = self.poller.take() {
             poller.stop();
         }
-        *self.stats.lock().unwrap() = None;
+        *self.state.lock().unwrap() = MonitorState::default();
     }
 
     #[cfg(not(windows))]

@@ -1,6 +1,8 @@
 use crate::gpu::GpuSource;
+use crate::history;
 use crate::pdh::PdhQuery;
 use crate::stats::{DiskStats, GpuStats, NetworkStats, SystemStats};
+use crate::MonitorState;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -95,10 +97,10 @@ impl Counters {
 /// Blocks until the PDH query is open (or failed to open), so a caller
 /// never observes a half-started module. GPU stats are strictly best-effort
 /// and never block or fail startup - see `GpuSource::open`.
-pub fn spawn(stats: Arc<Mutex<Option<SystemStats>>>) -> Result<PollerHandle, ModuleError> {
+pub fn spawn(state: Arc<Mutex<MonitorState>>) -> Result<PollerHandle, ModuleError> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-    let join = std::thread::spawn(move || unsafe { run(stats, stop_rx, ready_tx) });
+    let join = std::thread::spawn(move || unsafe { run(state, stop_rx, ready_tx) });
 
     match ready_rx.recv() {
         Ok(Ok(())) => Ok(PollerHandle {
@@ -113,7 +115,7 @@ pub fn spawn(stats: Arc<Mutex<Option<SystemStats>>>) -> Result<PollerHandle, Mod
 }
 
 unsafe fn run(
-    stats: Arc<Mutex<Option<SystemStats>>>,
+    state: Arc<Mutex<MonitorState>>,
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<Result<(), String>>,
 ) {
@@ -167,7 +169,7 @@ unsafe fn run(
                     );
                 }
 
-                *stats.lock().unwrap() = Some(SystemStats {
+                let sample = SystemStats {
                     cpu_percent,
                     ram_used_bytes,
                     ram_total_bytes,
@@ -175,7 +177,17 @@ unsafe fn run(
                     gpu,
                     network,
                     disk,
-                });
+                };
+
+                let mut state = state.lock().unwrap();
+                history::push_capped(&mut state.history, history::HISTORY_CAPACITY, sample);
+                state.totals = history::accumulate_session_totals(
+                    state.totals,
+                    network,
+                    disk,
+                    POLL_INTERVAL.as_secs_f64(),
+                );
+                state.current = Some(sample);
             }
         }
     }
