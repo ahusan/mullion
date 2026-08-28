@@ -1,3 +1,4 @@
+pub mod panel_position;
 pub mod module_trait;
 pub mod registry;
 pub mod settings;
