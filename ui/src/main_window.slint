@@ -93,6 +93,15 @@ component TabButton inherits Rectangle {
     touch := TouchArea {}
 }
 
+component Sparkline inherits Path {
+    width: 100%;
+    height: 24px;
+    viewbox-width: 100;
+    viewbox-height: 24;
+    stroke-width: 1.5px;
+    fill: transparent;
+}
+
 export component MainWindow inherits Window {
     title: "Vorssaint";
     no-frame: true;
@@ -127,17 +136,19 @@ export component MainWindow inherits Window {
     property <int> current-tab: 0;
     property <int> effective-tab:
         (current-tab == 0 && show-sys-monitor) ? 0 :
-        (current-tab == 1 && show-volume-mixer) ? 1 :
-        (current-tab == 2 && show-clipboard) ? 2 :
-        (current-tab == 3 && show-wsl-monitor) ? 3 :
-        (current-tab == 4 && show-capture) ? 4 :
-        (current-tab == 5 && show-display-control) ? 5 :
+        (current-tab == 1 && show-sys-monitor) ? 1 :
+        (current-tab == 2 && show-sys-monitor) ? 2 :
+        (current-tab == 3 && show-volume-mixer) ? 3 :
+        (current-tab == 4 && show-clipboard) ? 4 :
+        (current-tab == 5 && show-wsl-monitor) ? 5 :
+        (current-tab == 6 && show-capture) ? 6 :
+        (current-tab == 7 && show-display-control) ? 7 :
         show-sys-monitor ? 0 :
-        show-volume-mixer ? 1 :
-        show-clipboard ? 2 :
-        show-wsl-monitor ? 3 :
-        show-capture ? 4 :
-        show-display-control ? 5 : -1;
+        show-volume-mixer ? 3 :
+        show-clipboard ? 4 :
+        show-wsl-monitor ? 5 :
+        show-capture ? 6 :
+        show-display-control ? 7 : -1;
 
     callback set-master-volume(float);
     callback toggle-master-mute(bool);
@@ -178,30 +189,40 @@ export component MainWindow inherits Window {
                     active: effective-tab == 0;
                     clicked => { current-tab = 0; }
                 }
-                if show-volume-mixer: TabButton {
-                    label: "VOL";
+                if show-sys-monitor: TabButton {
+                    label: "NET";
                     active: effective-tab == 1;
                     clicked => { current-tab = 1; }
                 }
-                if show-clipboard: TabButton {
-                    label: "CLIP";
+                if show-sys-monitor: TabButton {
+                    label: "DSK";
                     active: effective-tab == 2;
                     clicked => { current-tab = 2; }
                 }
-                if show-wsl-monitor: TabButton {
-                    label: "WSL";
+                if show-volume-mixer: TabButton {
+                    label: "VOL";
                     active: effective-tab == 3;
                     clicked => { current-tab = 3; }
                 }
-                if show-capture: TabButton {
-                    label: "CAP";
+                if show-clipboard: TabButton {
+                    label: "CLIP";
                     active: effective-tab == 4;
                     clicked => { current-tab = 4; }
                 }
-                if show-display-control: TabButton {
-                    label: "DISP";
+                if show-wsl-monitor: TabButton {
+                    label: "WSL";
                     active: effective-tab == 5;
                     clicked => { current-tab = 5; }
+                }
+                if show-capture: TabButton {
+                    label: "CAP";
+                    active: effective-tab == 6;
+                    clicked => { current-tab = 6; }
+                }
+                if show-display-control: TabButton {
+                    label: "DISP";
+                    active: effective-tab == 7;
+                    clicked => { current-tab = 7; }
                 }
             }
         }
@@ -220,9 +241,9 @@ export component MainWindow inherits Window {
                         color: #e0e0e0;
                     }
 
-                    Text {
-                        text: "RAM  " + (Math.round(system-stats.ram-used-gb * 10) / 10) + " / " + (Math.round(system-stats.ram-total-gb * 10) / 10) + " GB";
-                        color: #e0e0e0;
+                    if system-stats.cpu-history-path != "": Sparkline {
+                        commands: system-stats.cpu-history-path;
+                        stroke: #4a9eff;
                     }
 
                     Text {
@@ -230,24 +251,112 @@ export component MainWindow inherits Window {
                         color: system-stats.gpu-available ? #e0e0e0 : #666666;
                     }
 
-                    Text {
-                        text: "Net  \u{2193} " + Math.round(system-stats.net-down-kbps) + " KB/s  \u{2191} " + Math.round(system-stats.net-up-kbps) + " KB/s";
-                        color: #e0e0e0;
+                    if system-stats.gpu-available && system-stats.gpu-history-path != "": Sparkline {
+                        commands: system-stats.gpu-history-path;
+                        stroke: #5ec8d8;
                     }
 
-                    Text {
-                        text: "Disk  " + (Math.round(system-stats.disk-used-gb * 10) / 10) + " / " + (Math.round(system-stats.disk-total-gb * 10) / 10) + " GB";
-                        color: #e0e0e0;
+                    SectionTitle { text: "MEMORY"; }
+
+                    HorizontalBox {
+                        padding: 0px;
+
+                        Text {
+                            text: "RAM  " + (Math.round(system-stats.ram-used-gb * 10) / 10) + " / " + (Math.round(system-stats.ram-total-gb * 10) / 10) + " GB";
+                            color: #e0e0e0;
+                            horizontal-stretch: 1;
+                        }
+
+                        Rectangle {
+                            background: system-stats.ram-pressure == "Critical" ? #3a2020 : system-stats.ram-pressure == "Caution" ? #3a3320 : #1f3a24;
+                            border-radius: 8px;
+
+                            HorizontalLayout {
+                                padding: 6px;
+
+                                Text {
+                                    text: system-stats.ram-pressure;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    color: system-stats.ram-pressure == "Critical" ? #ff6b6b : system-stats.ram-pressure == "Caution" ? #ffd166 : #6bcf7f;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
 
-                    Text {
-                        text: "  R " + (Math.round(system-stats.disk-read-mbps * 10) / 10) + " MB/s  W " + (Math.round(system-stats.disk-write-mbps * 10) / 10) + " MB/s";
-                        font-size: 11px;
-                        color: #b0b0b0;
+                    if system-stats.ram-history-path != "": Sparkline {
+                        commands: system-stats.ram-history-path;
+                        stroke: #a78bfa;
                     }
                 }
 
                 if effective-tab == 1: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "NETWORK"; }
+
+                    Text {
+                        text: "\u{2193} " + Math.round(system-stats.net-down-kbps) + " KB/s   \u{2191} " + Math.round(system-stats.net-up-kbps) + " KB/s";
+                        color: #e0e0e0;
+                    }
+
+                    if system-stats.net-down-history-path != "" || system-stats.net-up-history-path != "": Rectangle {
+                        height: 24px;
+
+                        Sparkline {
+                            commands: system-stats.net-down-history-path;
+                            stroke: #4a9eff;
+                        }
+
+                        Sparkline {
+                            commands: system-stats.net-up-history-path;
+                            stroke: #6bcf7f;
+                        }
+                    }
+
+                    Text {
+                        text: "This session:  \u{2193} " + (Math.round(system-stats.net-down-total-mb * 10) / 10) + " MB   \u{2191} " + (Math.round(system-stats.net-up-total-mb * 10) / 10) + " MB";
+                        font-size: 11px;
+                        color: #888888;
+                    }
+                }
+
+                if effective-tab == 2: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "DISK"; }
+
+                    Text {
+                        text: "Used  " + (Math.round(system-stats.disk-used-gb * 10) / 10) + " / " + (Math.round(system-stats.disk-total-gb * 10) / 10) + " GB";
+                        color: #e0e0e0;
+                    }
+
+                    Text {
+                        text: "R " + (Math.round(system-stats.disk-read-mbps * 10) / 10) + " MB/s   W " + (Math.round(system-stats.disk-write-mbps * 10) / 10) + " MB/s";
+                        color: #e0e0e0;
+                    }
+
+                    if system-stats.disk-read-history-path != "" || system-stats.disk-write-history-path != "": Rectangle {
+                        height: 24px;
+
+                        Sparkline {
+                            commands: system-stats.disk-read-history-path;
+                            stroke: #4a9eff;
+                        }
+
+                        Sparkline {
+                            commands: system-stats.disk-write-history-path;
+                            stroke: #f2994a;
+                        }
+                    }
+
+                    Text {
+                        text: "This session:  R " + (Math.round(system-stats.disk-read-total-mb * 10) / 10) + " MB   W " + (Math.round(system-stats.disk-write-total-mb * 10) / 10) + " MB";
+                        font-size: 11px;
+                        color: #888888;
+                    }
+                }
+
+                if effective-tab == 3: VerticalLayout {
                     spacing: 6px;
                     SectionTitle { text: "VOLUME MIXER"; }
 
@@ -292,7 +401,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 2: VerticalLayout {
+                if effective-tab == 4: VerticalLayout {
                     spacing: 6px;
                     SectionTitle { text: "CLIPBOARD HISTORY"; }
 
@@ -318,7 +427,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 3: VerticalLayout {
+                if effective-tab == 5: VerticalLayout {
                     spacing: 6px;
                     SectionTitle { text: "WSL MONITOR"; }
 
@@ -343,7 +452,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 4: VerticalLayout {
+                if effective-tab == 6: VerticalLayout {
                     spacing: 6px;
                     SectionTitle { text: "SCREEN CAPTURE"; }
 
@@ -369,7 +478,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 5: VerticalLayout {
+                if effective-tab == 7: VerticalLayout {
                     spacing: 6px;
                     SectionTitle { text: "DISPLAYS"; }
 
