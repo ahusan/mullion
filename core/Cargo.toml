@@ -36,3 +36,4 @@ toml = "1.1.4"
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.24.2"
 slint = "1.17.1"
+windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging"] }

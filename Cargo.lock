@@ -5819,6 +5819,7 @@ dependencies = [
  "volume_mixer",
  "vorssaint-module-api",
  "window_snap",
+ "windows",
  "wsl_monitor",
 ]
 

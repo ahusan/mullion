@@ -7,7 +7,7 @@ mod tray_menu {
 }
 
 use slint::Model;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use vorssaint_core::registry::ModuleRegistry;
@@ -53,11 +53,19 @@ fn main() {
 
     let tray = Rc::new(tray_menu::build());
 
+    // tray-icon's menu_on_left_click defaults to true, so left-click
+    // already opens the Show/Settings/Quit context menu today. Turn that
+    // off so left-click is free for the panel toggle below; right-click
+    // keeps showing the menu (menu_on_right_click is untouched).
+    tray.tray_icon.set_show_menu_on_left_click(false);
+
     let window = MainWindow::new().expect("failed to create main window");
     let displays_model = Rc::new(slint::VecModel::<DisplayRow>::default());
     window.set_displays(displays_model.clone().into());
     refresh_dashboard(&window, &displays_model, &registry.borrow());
 
+    let last_tray_rect: Rc<Cell<Option<vorssaint_core::panel_position::ScreenRect>>> =
+        Rc::new(Cell::new(None));
     let settings_window = Rc::new(RefCell::new(None::<SettingsWindow>));
     let mixer_window = Rc::new(RefCell::new(None::<MixerWindowState>));
     let clipboard_window = Rc::new(RefCell::new(None::<ClipboardHistoryWindow>));
@@ -175,6 +183,7 @@ fn main() {
         let settings = settings.clone();
         let settings_window = settings_window.clone();
         let displays_model = displays_model.clone();
+        let last_tray_rect = last_tray_rect.clone();
         tray_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(200),
@@ -184,7 +193,7 @@ fn main() {
                         slint::quit_event_loop().ok();
                     } else if event.id.0 == show_id {
                         if let Some(window) = window_weak.upgrade() {
-                            let _ = window.show();
+                            show_panel_near_tray(&window, last_tray_rect.get());
                         }
                     } else if event.id.0 == settings_id {
                         open_settings_window(
@@ -194,6 +203,26 @@ fn main() {
                             &displays_model,
                             &settings_window,
                         );
+                    }
+                }
+
+                while let Ok(event) = tray_icon::TrayIconEvent::receiver().try_recv() {
+                    if let tray_icon::TrayIconEvent::Click {
+                        rect,
+                        button: tray_icon::MouseButton::Left,
+                        button_state: tray_icon::MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        // Windows sends a separate Click event for
+                        // button-down and button-up; acting on Up only
+                        // (not both) avoids toggling the panel open then
+                        // immediately shut on the same physical click.
+                        let screen_rect = to_screen_rect(rect);
+                        last_tray_rect.set(Some(screen_rect));
+                        if let Some(window) = window_weak.upgrade() {
+                            toggle_panel(&window, screen_rect);
+                        }
                     }
                 }
             },
@@ -237,11 +266,71 @@ fn main() {
         );
     }
 
-    window.show().expect("failed to show main window");
-    slint::run_event_loop().expect("event loop failed");
+    slint::run_event_loop_until_quit().expect("event loop failed");
 
     registry.borrow_mut().shutdown_all();
     drop(tray);
+}
+
+fn to_screen_rect(rect: tray_icon::Rect) -> vorssaint_core::panel_position::ScreenRect {
+    vorssaint_core::panel_position::ScreenRect {
+        x: rect.position.x,
+        y: rect.position.y,
+        width: rect.size.width as f64,
+        height: rect.size.height as f64,
+    }
+}
+
+fn primary_screen_size() -> vorssaint_core::panel_position::ScreenSize {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    let (width, height) =
+        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    vorssaint_core::panel_position::ScreenSize {
+        width: width as f64,
+        height: height as f64,
+    }
+}
+
+/// Positions the panel using `tray_rect` (the tray icon's on-screen
+/// bounds) and shows it.
+fn position_and_show(window: &MainWindow, tray_rect: vorssaint_core::panel_position::ScreenRect) {
+    let handle = window.window();
+    let panel_size = handle.size();
+    let position = vorssaint_core::panel_position::compute_panel_position(
+        tray_rect,
+        vorssaint_core::panel_position::ScreenSize {
+            width: panel_size.width as f64,
+            height: panel_size.height as f64,
+        },
+        primary_screen_size(),
+    );
+    handle.set_position(slint::PhysicalPosition::new(position.x as i32, position.y as i32));
+    let _ = handle.show();
+}
+
+/// Used by the tray menu's "Show Vorssaint" item, which has no click
+/// position of its own - falls back to the primary screen's bottom-right
+/// corner if the tray icon's rect hasn't been observed yet (e.g. before
+/// the very first hover or click).
+fn show_panel_near_tray(window: &MainWindow, tray_rect: Option<vorssaint_core::panel_position::ScreenRect>) {
+    let screen_size = primary_screen_size();
+    let tray_rect = tray_rect.unwrap_or(vorssaint_core::panel_position::ScreenRect {
+        x: screen_size.width - 8.0,
+        y: screen_size.height - 8.0,
+        width: 0.0,
+        height: 0.0,
+    });
+    position_and_show(window, tray_rect);
+}
+
+/// Left-click handler: hides the panel if it's already open, otherwise
+/// positions and shows it.
+fn toggle_panel(window: &MainWindow, tray_rect: vorssaint_core::panel_position::ScreenRect) {
+    if window.window().is_visible() {
+        let _ = window.window().hide();
+        return;
+    }
+    position_and_show(window, tray_rect);
 }
 
 /// Shows the settings window, creating it on first use. Held in `slot` so
