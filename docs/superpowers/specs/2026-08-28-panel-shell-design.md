@@ -90,14 +90,27 @@ follow-up (see Non-goals).
 
 ## Tray interaction
 
-Today: right-click shows a `tray-icon` context menu (Show Vorssaint /
-Settings... / Quit) via `MenuEvent`; left-click does nothing. This phase
-adds handling for `TrayIconEvent` (from `TrayIconEvent::receiver()`,
-polled the same way `MenuEvent` already is in the panel timer loop):
+Today: `tray-icon`'s `menu_on_left_click` defaults to `true`, so **both**
+left- and right-click currently show the same native context menu (Show
+Vorssaint / Settings... / Quit) via `MenuEvent` — confirmed by reading
+`tray-icon-0.24.2`'s Windows platform impl (`WM_LBUTTONUP` triggers the menu
+whenever `menu_on_left_click` is set, which it is by default). This phase
+calls `tray.tray_icon.set_show_menu_on_left_click(false)` once at startup
+(a real public method) so left-click stops opening that menu, freeing it up
+for the panel toggle. `menu_on_right_click` is untouched, so right-click
+keeps showing the context menu exactly as today.
 
-- **Left click** (`TrayIconEvent::Click { button: MouseButton::Left, rect,
-  .. }`): toggle the panel. If hidden, position it (see "Positioning"
-  below) using `rect` and show it; if shown, hide it.
+With that done, this phase adds handling for `TrayIconEvent` (from
+`TrayIconEvent::receiver()`, polled the same way `MenuEvent` already is in
+the tray timer loop):
+
+- **Left click**, acted on at `button_state: MouseButtonState::Up` only
+  (Windows sends a separate `Click` event for button-down and button-up;
+  acting on both would toggle the panel open then immediately shut on the
+  same physical click) (`TrayIconEvent::Click { button: MouseButton::Left,
+  button_state: MouseButtonState::Up, rect, .. }`): toggle the panel. If
+  hidden, position it (see "Positioning" below) using `rect` and show it;
+  if shown, hide it.
 - The tray icon's most recently observed `rect` is cached in an
   `Rc<Cell<Option<Rect>>>` so the right-click menu's existing "Show
   Vorssaint" item can reuse the same open/position logic (falling back to
