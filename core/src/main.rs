@@ -96,6 +96,10 @@ fn main() {
         });
     }
 
+    window.on_quit(|| {
+        slint::quit_event_loop().ok();
+    });
+
     {
         let registry = registry.clone();
         window.on_set_master_volume(move |level| {

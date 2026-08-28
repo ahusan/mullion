@@ -46,38 +46,46 @@ export struct DisplayRow {
     contrast_fraction: float,
 }
 
-component DashboardTile inherits Rectangle {
-    in property <string> title;
-
-    background: #202020;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: #333333;
-
-    VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
-
-        Text {
-            text: root.title;
-            font-size: 13px;
-            font-weight: 700;
-            color: #e0e0e0;
-        }
-
-        @children
-    }
-}
-
 component EmptyHint inherits Text {
     font-size: 11px;
     color: #888888;
 }
 
+component SectionTitle inherits Text {
+    font-size: 11px;
+    font-weight: 700;
+    color: #999999;
+    letter-spacing: 1px;
+}
+
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked <=> touch.clicked;
+
+    height: 26px;
+    border-radius: 6px;
+    background: active ? #3a5f8a : transparent;
+
+    Text {
+        text: root.label;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: active ? #ffffff : #999999;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {}
+}
+
 export component MainWindow inherits Window {
     title: "Vorssaint";
-    preferred-width: 620px;
-    preferred-height: 560px;
+    no-frame: true;
+    always-on-top: true;
+    preferred-width: 360px;
+    preferred-height: 480px;
     background: #161616;
 
     in property <bool> show_sys_monitor;
@@ -98,6 +106,26 @@ export component MainWindow inherits Window {
     in property <string> last_capture_path;
     in property <[DisplayRow]> displays;
 
+    // Which tab the user last clicked. `effective-tab` below falls back to
+    // the first enabled tab whenever `current-tab` points at a tab that
+    // isn't enabled (either the default 0 before anything is known to be
+    // enabled, or a tab the user was on that got disabled from Settings
+    // while the panel was open).
+    property <int> current-tab: 0;
+    property <int> effective-tab:
+        (current-tab == 0 && show-sys-monitor) ? 0 :
+        (current-tab == 1 && show-volume-mixer) ? 1 :
+        (current-tab == 2 && show-clipboard) ? 2 :
+        (current-tab == 3 && show-wsl-monitor) ? 3 :
+        (current-tab == 4 && show-capture) ? 4 :
+        (current-tab == 5 && show-display-control) ? 5 :
+        show-sys-monitor ? 0 :
+        show-volume-mixer ? 1 :
+        show-clipboard ? 2 :
+        show-wsl-monitor ? 3 :
+        show-capture ? 4 :
+        show-display-control ? 5 : -1;
+
     callback set-master-volume(float);
     callback toggle-master-mute(bool);
     callback capture-now();
@@ -107,16 +135,307 @@ export component MainWindow inherits Window {
     callback open-clipboard-history();
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
+    callback quit();
 
     VerticalBox {
-        HorizontalBox {
-            Text {
-                text: "Vorssaint";
-                font-size: 20px;
-                font-weight: 700;
-                color: #e0e0e0;
-                horizontal-stretch: 1;
+        padding: 10px;
+        spacing: 8px;
+
+        Text {
+            text: "Vorssaint";
+            font-size: 16px;
+            font-weight: 700;
+            color: #e0e0e0;
+        }
+
+        if nothing-enabled: EmptyHint {
+            text: "No modules with a dashboard view are enabled. Open Settings to turn some on.";
+        }
+
+        if !nothing-enabled: Rectangle {
+            background: #202020;
+            border-radius: 8px;
+
+            HorizontalBox {
+                padding: 4px;
+                spacing: 4px;
+
+                if show-sys-monitor: TabButton {
+                    label: "SYS";
+                    active: effective-tab == 0;
+                    clicked => { current-tab = 0; }
+                }
+                if show-volume-mixer: TabButton {
+                    label: "VOL";
+                    active: effective-tab == 1;
+                    clicked => { current-tab = 1; }
+                }
+                if show-clipboard: TabButton {
+                    label: "CLIP";
+                    active: effective-tab == 2;
+                    clicked => { current-tab = 2; }
+                }
+                if show-wsl-monitor: TabButton {
+                    label: "WSL";
+                    active: effective-tab == 3;
+                    clicked => { current-tab = 3; }
+                }
+                if show-capture: TabButton {
+                    label: "CAP";
+                    active: effective-tab == 4;
+                    clicked => { current-tab = 4; }
+                }
+                if show-display-control: TabButton {
+                    label: "DISP";
+                    active: effective-tab == 5;
+                    clicked => { current-tab = 5; }
+                }
             }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                padding: 4px;
+                spacing: 8px;
+
+                if effective-tab == 0: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "SYSTEM MONITOR"; }
+
+                    Text {
+                        text: "CPU  " + Math.round(system-stats.cpu-percent) + "%";
+                        color: #e0e0e0;
+                    }
+
+                    Text {
+                        text: "RAM  " + system-stats.ram-used-gb + " / " + system-stats.ram-total-gb + " GB";
+                        color: #e0e0e0;
+                    }
+
+                    Text {
+                        text: system-stats.gpu-available ? "GPU  " + Math.round(system-stats.gpu-percent) + "%  " + Math.round(system-stats.gpu-temp-c) + "\u{b0}C" : "GPU  not available";
+                        color: system-stats.gpu-available ? #e0e0e0 : #666666;
+                    }
+
+                    Text {
+                        text: "Net  \u{2193} " + Math.round(system-stats.net-down-kbps) + " KB/s  \u{2191} " + Math.round(system-stats.net-up-kbps) + " KB/s";
+                        color: #e0e0e0;
+                    }
+
+                    Text {
+                        text: "Disk  " + system-stats.disk-used-gb + " / " + system-stats.disk-total-gb + " GB";
+                        color: #e0e0e0;
+                    }
+
+                    Text {
+                        text: "  R " + system-stats.disk-read-mbps + " MB/s  W " + system-stats.disk-write-mbps + " MB/s";
+                        font-size: 11px;
+                        color: #b0b0b0;
+                    }
+                }
+
+                if effective-tab == 1: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "VOLUME MIXER"; }
+
+                    HorizontalBox {
+                        padding: 0px;
+
+                        Slider {
+                            minimum: 0;
+                            maximum: 1;
+                            value: master-volume;
+                            changed(new-value) => {
+                                set-master-volume(new-value);
+                            }
+                        }
+
+                        Text {
+                            text: Math.round(master-volume * 100) + "%";
+                            color: #e0e0e0;
+                            width: 36px;
+                        }
+
+                        CheckBox {
+                            text: "Mute";
+                            checked: master-muted;
+                            toggled => {
+                                toggle-master-mute(self.checked);
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: volume-sessions.length == 0 ? "No active audio sessions." : volume-sessions.length + " app(s) playing audio.";
+                        font-size: 11px;
+                        color: #888888;
+                    }
+
+                    Button {
+                        text: "Open Mixer";
+                        clicked => {
+                            open-volume-mixer();
+                        }
+                    }
+                }
+
+                if effective-tab == 2: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "CLIPBOARD HISTORY"; }
+
+                    Text {
+                        text: clipboard-count == 0 ? "No clipboard history yet." : clipboard-count + " entries.";
+                        font-size: 11px;
+                        color: #888888;
+                    }
+
+                    if clipboard-count > 0: Text {
+                        text: clipboard-latest-preview;
+                        font-size: 12px;
+                        color: #e0e0e0;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+
+                    Button {
+                        text: "Open Clipboard History";
+                        clicked => {
+                            open-clipboard-history();
+                        }
+                    }
+                }
+
+                if effective-tab == 3: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "WSL MONITOR"; }
+
+                    if wsl-distros.length == 0: EmptyHint {
+                        text: "No running distros.";
+                    }
+
+                    for distro in wsl-distros: VerticalLayout {
+                        spacing: 2px;
+
+                        Text {
+                            text: distro.name;
+                            font-weight: 600;
+                            color: #e0e0e0;
+                        }
+
+                        Text {
+                            text: "CPU " + Math.round(distro.cpu-percent) + "%  RAM " + Math.round(distro.ram-used-mb) + "/" + Math.round(distro.ram-total-mb) + " MB  Disk " + distro.disk-used-gb + "/" + distro.disk-total-gb + " GB";
+                            font-size: 11px;
+                            color: #b0b0b0;
+                        }
+                    }
+                }
+
+                if effective-tab == 4: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "SCREEN CAPTURE"; }
+
+                    Button {
+                        text: "Capture Now";
+                        clicked => {
+                            capture-now();
+                        }
+                    }
+
+                    Text {
+                        text: last-capture-path == "" ? "No captures yet." : last-capture-path;
+                        font-size: 11px;
+                        color: #888888;
+                        wrap: word-wrap;
+                    }
+
+                    if last-capture-path != "": Button {
+                        text: "Open Captures Folder";
+                        clicked => {
+                            open-captures-folder();
+                        }
+                    }
+                }
+
+                if effective-tab == 5: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "DISPLAYS"; }
+
+                    if displays.length == 0: EmptyHint {
+                        text: "No DDC/CI-capable displays found.";
+                    }
+
+                    for monitor in displays: VerticalLayout {
+                        spacing: 2px;
+
+                        Text {
+                            text: monitor.name;
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: #e0e0e0;
+                        }
+
+                        if monitor.brightness_available: HorizontalBox {
+                            padding: 0px;
+
+                            Text {
+                                text: "Brightness";
+                                font-size: 11px;
+                                color: #b0b0b0;
+                                width: 62px;
+                            }
+
+                            Slider {
+                                minimum: 0;
+                                maximum: 1;
+                                value: monitor.brightness_fraction;
+                                changed(new-value) => {
+                                    set-display-brightness(monitor.id, new-value);
+                                }
+                            }
+
+                            Text {
+                                text: Math.round(monitor.brightness_fraction * 100) + "%";
+                                color: #e0e0e0;
+                                width: 36px;
+                            }
+                        }
+
+                        if monitor.contrast_available: HorizontalBox {
+                            padding: 0px;
+
+                            Text {
+                                text: "Contrast";
+                                font-size: 11px;
+                                color: #b0b0b0;
+                                width: 62px;
+                            }
+
+                            Slider {
+                                minimum: 0;
+                                maximum: 1;
+                                value: monitor.contrast_fraction;
+                                changed(new-value) => {
+                                    set-display-contrast(monitor.id, new-value);
+                                }
+                            }
+
+                            Text {
+                                text: Math.round(monitor.contrast_fraction * 100) + "%";
+                                color: #e0e0e0;
+                                width: 36px;
+                            }
+                        }
+
+                        if !monitor.brightness_available && !monitor.contrast_available: EmptyHint {
+                            text: "DDC/CI not supported by this display.";
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalBox {
+            padding: 0px;
 
             Button {
                 text: "Settings";
@@ -124,252 +443,11 @@ export component MainWindow inherits Window {
                     open-settings();
                 }
             }
-        }
 
-        if nothing-enabled: EmptyHint {
-            text: "No modules with a dashboard view are enabled. Open Settings to turn some on.";
-        }
-
-        ScrollView {
-            HorizontalBox {
-                alignment: start;
-
-                VerticalBox {
-                    width: 50%;
-                    alignment: start;
-
-                    if show-sys-monitor: DashboardTile {
-                        title: "System Monitor";
-
-                        Text {
-                            text: "CPU  " + Math.round(system-stats.cpu-percent) + "%";
-                            color: #e0e0e0;
-                        }
-
-                        Text {
-                            text: "RAM  " + system-stats.ram-used-gb + " / " + system-stats.ram-total-gb + " GB";
-                            color: #e0e0e0;
-                        }
-
-                        Text {
-                            text: system-stats.gpu-available ? "GPU  " + Math.round(system-stats.gpu-percent) + "%  " + Math.round(system-stats.gpu-temp-c) + "\u{b0}C" : "GPU  not available";
-                            color: system-stats.gpu-available ? #e0e0e0 : #666666;
-                        }
-
-                        Text {
-                            text: "Net  \u{2193} " + Math.round(system-stats.net-down-kbps) + " KB/s  \u{2191} " + Math.round(system-stats.net-up-kbps) + " KB/s";
-                            color: #e0e0e0;
-                        }
-
-                        Text {
-                            text: "Disk  " + system-stats.disk-used-gb + " / " + system-stats.disk-total-gb + " GB";
-                            color: #e0e0e0;
-                        }
-
-                        Text {
-                            text: "  R " + system-stats.disk-read-mbps + " MB/s  W " + system-stats.disk-write-mbps + " MB/s";
-                            font-size: 11px;
-                            color: #b0b0b0;
-                        }
-                    }
-
-                    if show-volume-mixer: DashboardTile {
-                        title: "Volume Mixer";
-
-                        HorizontalBox {
-                            padding: 0px;
-
-                            Slider {
-                                minimum: 0;
-                                maximum: 1;
-                                value: master-volume;
-                                changed(new-value) => {
-                                    set-master-volume(new-value);
-                                }
-                            }
-
-                            Text {
-                                text: Math.round(master-volume * 100) + "%";
-                                color: #e0e0e0;
-                                width: 36px;
-                            }
-
-                            CheckBox {
-                                text: "Mute";
-                                checked: master-muted;
-                                toggled => {
-                                    toggle-master-mute(self.checked);
-                                }
-                            }
-                        }
-
-                        Text {
-                            text: volume-sessions.length == 0 ? "No active audio sessions." : volume-sessions.length + " app(s) playing audio.";
-                            font-size: 11px;
-                            color: #888888;
-                        }
-
-                        Button {
-                            text: "Open Mixer";
-                            clicked => {
-                                open-volume-mixer();
-                            }
-                        }
-                    }
-                }
-
-                VerticalBox {
-                    width: 50%;
-                    alignment: start;
-
-                    if show-clipboard: DashboardTile {
-                        title: "Clipboard History";
-
-                        Text {
-                            text: clipboard-count == 0 ? "No clipboard history yet." : clipboard-count + " entries.";
-                            font-size: 11px;
-                            color: #888888;
-                        }
-
-                        if clipboard-count > 0: Text {
-                            text: clipboard-latest-preview;
-                            font-size: 12px;
-                            color: #e0e0e0;
-                            overflow: elide;
-                            wrap: no-wrap;
-                        }
-
-                        Button {
-                            text: "Open Clipboard History";
-                            clicked => {
-                                open-clipboard-history();
-                            }
-                        }
-                    }
-
-                    if show-wsl-monitor: DashboardTile {
-                        title: "WSL Monitor";
-
-                        if wsl-distros.length == 0: EmptyHint {
-                            text: "No running distros.";
-                        }
-
-                        for distro in wsl-distros: VerticalLayout {
-                            spacing: 2px;
-
-                            Text {
-                                text: distro.name;
-                                font-weight: 600;
-                                color: #e0e0e0;
-                            }
-
-                            Text {
-                                text: "CPU " + Math.round(distro.cpu-percent) + "%  RAM " + Math.round(distro.ram-used-mb) + "/" + Math.round(distro.ram-total-mb) + " MB  Disk " + distro.disk-used-gb + "/" + distro.disk-total-gb + " GB";
-                                font-size: 11px;
-                                color: #b0b0b0;
-                            }
-                        }
-                    }
-
-                    if show-capture: DashboardTile {
-                        title: "Screen Capture";
-
-                        Button {
-                            text: "Capture Now";
-                            clicked => {
-                                capture-now();
-                            }
-                        }
-
-                        Text {
-                            text: last-capture-path == "" ? "No captures yet." : last-capture-path;
-                            font-size: 11px;
-                            color: #888888;
-                            wrap: word-wrap;
-                        }
-
-                        if last-capture-path != "": Button {
-                            text: "Open Captures Folder";
-                            clicked => {
-                                open-captures-folder();
-                            }
-                        }
-                    }
-
-                    if show-display-control: DashboardTile {
-                        title: "Displays";
-
-                        if displays.length == 0: EmptyHint {
-                            text: "No DDC/CI-capable displays found.";
-                        }
-
-                        for monitor in displays: VerticalLayout {
-                            spacing: 2px;
-
-                            Text {
-                                text: monitor.name;
-                                font-size: 12px;
-                                font-weight: 600;
-                                color: #e0e0e0;
-                            }
-
-                            if monitor.brightness_available: HorizontalBox {
-                                padding: 0px;
-
-                                Text {
-                                    text: "Brightness";
-                                    font-size: 11px;
-                                    color: #b0b0b0;
-                                    width: 62px;
-                                }
-
-                                Slider {
-                                    minimum: 0;
-                                    maximum: 1;
-                                    value: monitor.brightness_fraction;
-                                    changed(new-value) => {
-                                        set-display-brightness(monitor.id, new-value);
-                                    }
-                                }
-
-                                Text {
-                                    text: Math.round(monitor.brightness_fraction * 100) + "%";
-                                    color: #e0e0e0;
-                                    width: 36px;
-                                }
-                            }
-
-                            if monitor.contrast_available: HorizontalBox {
-                                padding: 0px;
-
-                                Text {
-                                    text: "Contrast";
-                                    font-size: 11px;
-                                    color: #b0b0b0;
-                                    width: 62px;
-                                }
-
-                                Slider {
-                                    minimum: 0;
-                                    maximum: 1;
-                                    value: monitor.contrast_fraction;
-                                    changed(new-value) => {
-                                        set-display-contrast(monitor.id, new-value);
-                                    }
-                                }
-
-                                Text {
-                                    text: Math.round(monitor.contrast_fraction * 100) + "%";
-                                    color: #e0e0e0;
-                                    width: 36px;
-                                }
-                            }
-
-                            if !monitor.brightness_available && !monitor.contrast_available: EmptyHint {
-                                text: "DDC/CI not supported by this display.";
-                            }
-                        }
-                    }
+            Button {
+                text: "Quit";
+                clicked => {
+                    quit();
                 }
             }
         }
