@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use vorssaint_core::registry::ModuleRegistry;
 use vorssaint_core::settings::{self, Settings};
+use vorssaint_core::sparkline;
 
 /// The mixer panel plus a persistent `sessions` model, held across polls so
 /// refreshing it updates existing rows in place (`VecModel::set_row_data`)
@@ -908,19 +909,87 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
     if let Some(monitor) = registry.get_as::<sys_monitor::SysMonitor>("sys_monitor") {
         if registry.is_running("sys_monitor") {
             if let Some(stats) = monitor.current() {
+                let history = monitor.history();
+                let totals = monitor.session_totals();
+
+                let cpu_values: Vec<f32> = history.iter().map(|s| s.cpu_percent).collect();
+                let gpu_values: Vec<f32> = history.iter().map(|s| s.gpu.percent).collect();
+                let ram_values: Vec<f32> = history.iter().map(|s| s.ram_percent).collect();
+                let net_down_values: Vec<f32> = history
+                    .iter()
+                    .map(|s| s.network.down_bytes_per_sec as f32)
+                    .collect();
+                let net_up_values: Vec<f32> = history
+                    .iter()
+                    .map(|s| s.network.up_bytes_per_sec as f32)
+                    .collect();
+                let disk_read_values: Vec<f32> = history
+                    .iter()
+                    .map(|s| s.disk.read_bytes_per_sec as f32)
+                    .collect();
+                let disk_write_values: Vec<f32> = history
+                    .iter()
+                    .map(|s| s.disk.write_bytes_per_sec as f32)
+                    .collect();
+
+                let net_max = sparkline::shared_max(&net_down_values, &net_up_values);
+                let disk_max = sparkline::shared_max(&disk_read_values, &disk_write_values);
+
                 window.set_system_stats(SystemStatsRow {
                     cpu_percent: stats.cpu_percent,
+                    cpu_history_path: sparkline::sparkline_path(&cpu_values, 100.0, 100.0, 24.0)
+                        .into(),
                     ram_used_gb: (stats.ram_used_bytes as f64 / GIB) as f32,
                     ram_total_gb: (stats.ram_total_bytes as f64 / GIB) as f32,
+                    ram_percent: stats.ram_percent,
+                    ram_pressure: sys_monitor::memory_pressure(stats.ram_percent)
+                        .as_str()
+                        .into(),
+                    ram_history_path: sparkline::sparkline_path(&ram_values, 100.0, 100.0, 24.0)
+                        .into(),
                     gpu_available: stats.gpu.available,
                     gpu_percent: stats.gpu.percent,
                     gpu_temp_c: stats.gpu.temp_c,
+                    gpu_history_path: sparkline::sparkline_path(&gpu_values, 100.0, 100.0, 24.0)
+                        .into(),
                     net_down_kbps: (stats.network.down_bytes_per_sec / KIB) as f32,
                     net_up_kbps: (stats.network.up_bytes_per_sec / KIB) as f32,
+                    net_down_total_mb: (totals.net_down_bytes as f64 / MIB) as f32,
+                    net_up_total_mb: (totals.net_up_bytes as f64 / MIB) as f32,
+                    net_down_history_path: sparkline::sparkline_path(
+                        &net_down_values,
+                        net_max,
+                        100.0,
+                        24.0,
+                    )
+                    .into(),
+                    net_up_history_path: sparkline::sparkline_path(
+                        &net_up_values,
+                        net_max,
+                        100.0,
+                        24.0,
+                    )
+                    .into(),
                     disk_used_gb: (stats.disk.used_bytes as f64 / GIB) as f32,
                     disk_total_gb: (stats.disk.total_bytes as f64 / GIB) as f32,
                     disk_read_mbps: (stats.disk.read_bytes_per_sec / MIB) as f32,
                     disk_write_mbps: (stats.disk.write_bytes_per_sec / MIB) as f32,
+                    disk_read_total_mb: (totals.disk_read_bytes as f64 / MIB) as f32,
+                    disk_write_total_mb: (totals.disk_write_bytes as f64 / MIB) as f32,
+                    disk_read_history_path: sparkline::sparkline_path(
+                        &disk_read_values,
+                        disk_max,
+                        100.0,
+                        24.0,
+                    )
+                    .into(),
+                    disk_write_history_path: sparkline::sparkline_path(
+                        &disk_write_values,
+                        disk_max,
+                        100.0,
+                        24.0,
+                    )
+                    .into(),
                 });
             }
         }
