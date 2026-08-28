@@ -63,6 +63,21 @@ impl SysMonitor {
     pub fn session_totals(&self) -> SessionTotals {
         self.state.lock().unwrap().totals
     }
+
+    /// All three pieces of state under a single lock acquisition, so a
+    /// dashboard refresh renders one poller tick rather than a mix of two -
+    /// calling `current()` + `history()` + `session_totals()` separately
+    /// takes and releases the lock three times, leaving room for the poller
+    /// to tick in between. Callers that need only the latest sample (the
+    /// tray tooltip) can keep using `current()`.
+    pub fn snapshot(&self) -> (Option<SystemStats>, Vec<SystemStats>, SessionTotals) {
+        let state = self.state.lock().unwrap();
+        (
+            state.current,
+            state.history.iter().copied().collect(),
+            state.totals,
+        )
+    }
 }
 
 impl Module for SysMonitor {

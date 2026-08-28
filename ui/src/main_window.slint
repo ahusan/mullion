@@ -98,6 +98,11 @@ component Sparkline inherits Path {
     height: 24px;
     viewbox-width: 100;
     viewbox-height: 24;
+    // Without this, `Path` defaults to `contain` - a uniform scale-to-fit
+    // that would shrink the 100x24 viewbox to ~94px wide and centre it in
+    // the row. `fill` stretches x and y independently so the trend line
+    // spans the element's full width.
+    fit: fill;
     stroke-width: 1.5px;
     fill: transparent;
 }
@@ -267,7 +272,10 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
                         }
 
-                        Rectangle {
+                        // Empty until the poller's first sample lands, and the
+                        // colour ternaries below would fall through to their
+                        // "Normal" branch - a bare green pill with no label.
+                        if system-stats.ram-pressure != "": Rectangle {
                             background: system-stats.ram-pressure == "Critical" ? #3a2020 : system-stats.ram-pressure == "Caution" ? #3a3320 : #1f3a24;
                             border-radius: 8px;
 

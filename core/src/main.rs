@@ -908,10 +908,10 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
 
     if let Some(monitor) = registry.get_as::<sys_monitor::SysMonitor>("sys_monitor") {
         if registry.is_running("sys_monitor") {
-            if let Some(stats) = monitor.current() {
-                let history = monitor.history();
-                let totals = monitor.session_totals();
-
+            // One lock acquisition, so the readouts, sparklines, and session
+            // totals below all come from the same poller tick.
+            let (current, history, totals) = monitor.snapshot();
+            if let Some(stats) = current {
                 let cpu_values: Vec<f32> = history.iter().map(|s| s.cpu_percent).collect();
                 let gpu_values: Vec<f32> = history.iter().map(|s| s.gpu.percent).collect();
                 let ram_values: Vec<f32> = history.iter().map(|s| s.ram_percent).collect();

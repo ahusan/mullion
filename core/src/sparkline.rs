@@ -27,6 +27,10 @@ pub fn sparkline_path(
     let mut commands = String::new();
     for (i, &value) in values.iter().enumerate() {
         let x = i as f32 * step;
+        // `f32::clamp` propagates NaN rather than clamping it, so a
+        // non-finite value would format as the literal text "NaN" and
+        // break the whole path string's SVG parse - plot it at zero.
+        let value = if value.is_finite() { value } else { 0.0 };
         let fraction = (value / max_value).clamp(0.0, 1.0);
         let y = viewbox_height - fraction * viewbox_height;
         let command = if i == 0 { "M" } else { "L" };
@@ -73,6 +77,15 @@ mod tests {
         // 1.0 keeps the fraction/clamp math well-defined.
         let path = sparkline_path(&[0.5, 1.0], 0.0, 100.0, 24.0);
         assert_eq!(path, "M 0.00 12.00 L 100.00 0.00 ");
+    }
+
+    #[test]
+    fn plots_a_non_finite_value_at_the_bottom_instead_of_emitting_nan() {
+        // f32::clamp propagates NaN rather than clamping it, so without a
+        // guard the second point would format as the literal text "NaN"
+        // and the whole path string would fail to parse as SVG.
+        let path = sparkline_path(&[0.0, f32::NAN], 100.0, 100.0, 24.0);
+        assert_eq!(path, "M 0.00 24.00 L 100.00 24.00 ");
     }
 
     #[test]

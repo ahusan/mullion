@@ -93,7 +93,7 @@ impl Counters {
 }
 
 /// Spawns the background thread that owns the PDH query and NVML handle,
-/// sampling every `POLL_INTERVAL` and writing snapshots into `stats`.
+/// sampling every `POLL_INTERVAL` and writing snapshots into `state`.
 /// Blocks until the PDH query is open (or failed to open), so a caller
 /// never observes a half-started module. GPU stats are strictly best-effort
 /// and never block or fail startup - see `GpuSource::open`.

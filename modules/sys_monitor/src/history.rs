@@ -4,11 +4,15 @@ use std::collections::VecDeque;
 /// How many past samples `SysMonitor` keeps for sparkline history - 60
 /// samples at the poller's 2-second interval is 2 minutes, enough to show
 /// a real trend without the buffer growing unbounded.
+// Only read from the windows-gated poller - genuinely unused elsewhere.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const HISTORY_CAPACITY: usize = 60;
 
 /// Pushes `sample` onto the back of `buf`, evicting the oldest entry
 /// first if `buf` is already at `cap` - a plain ring-buffer discipline,
 /// oldest-first iteration order preserved.
+// Only called from the windows-gated poller - genuinely unused elsewhere.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn push_capped(buf: &mut VecDeque<SystemStats>, cap: usize, sample: SystemStats) {
     if buf.len() >= cap {
         buf.pop_front();
@@ -32,6 +36,8 @@ pub struct SessionTotals {
 /// carries some error versus a true cumulative counter, which is an
 /// accepted tradeoff here - none of the underlying PDH counters expose a
 /// true running total, only instantaneous rates.
+// Only called from the windows-gated poller - genuinely unused elsewhere.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn accumulate_session_totals(
     totals: SessionTotals,
     network: NetworkStats,
