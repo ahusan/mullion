@@ -349,7 +349,7 @@ fn primary_screen_size() -> vorssaint_core::panel_position::ScreenSize {
 /// only ever a fallback (see `resolve_panel_size`), so drifting by a few
 /// pixels costs a slightly-off first open, not a broken panel.
 const PANEL_PREFERRED_LOGICAL_SIZE: vorssaint_core::panel_position::ScreenSize =
-    vorssaint_core::panel_position::ScreenSize { width: 360.0, height: 480.0 };
+    vorssaint_core::panel_position::ScreenSize { width: 460.0, height: 620.0 };
 
 /// Positions the panel using `tray_rect` (the tray icon's on-screen
 /// bounds), refreshes its contents, and shows it.
@@ -360,18 +360,24 @@ fn position_and_show(
     displays_model: &slint::VecModel<DisplayRow>,
 ) {
     let handle = window.window();
-    let measured = handle.size();
-    // `handle.size()` is 0x0 until the window has been shown once, and the
-    // panel starts hidden - without the fallback the first open would lay
-    // out a 0x0 panel and land in the wrong corner as a sliver.
+    // Windows can restore this window's size from its own window-placement
+    // memory (keyed by exe path/window identity) on a fresh launch,
+    // silently overriding whatever `preferred-width`/`preferred-height`
+    // the .slint file declares - observed directly: bumping those values
+    // and relaunching had no visible effect once the window had been
+    // created once before on this machine. Forcing the size explicitly on
+    // every show, rather than trusting `handle.size()` or the OS's initial
+    // window-creation size, makes the panel's size solely this app's
+    // decision.
+    let scale_factor = handle.scale_factor() as f64;
     let panel_size = vorssaint_core::panel_position::resolve_panel_size(
-        vorssaint_core::panel_position::ScreenSize {
-            width: measured.width as f64,
-            height: measured.height as f64,
-        },
         PANEL_PREFERRED_LOGICAL_SIZE,
-        handle.scale_factor() as f64,
+        scale_factor,
     );
+    handle.set_size(slint::PhysicalSize::new(
+        panel_size.width as u32,
+        panel_size.height as u32,
+    ));
     let position = vorssaint_core::panel_position::compute_panel_position(
         tray_rect,
         panel_size,

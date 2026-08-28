@@ -54,26 +54,21 @@ fn clamp(value: f64, min: f64, max: f64) -> f64 {
     value.max(min).min(max)
 }
 
-/// The panel's physical size to feed into `compute_panel_position`.
+/// The panel's physical size, to both force via `Window::set_size` and feed
+/// into `compute_panel_position`.
 ///
-/// `slint::Window::size()` reports 0x0 until the window has been shown at
-/// least once - Slint only fills it in from the `resize_event` raised
-/// inside `show()`. The panel starts hidden now, so the very first
-/// position-then-show would otherwise lay a 0x0 panel out and open it as a
-/// sliver in the wrong corner. When `measured` is degenerate, fall back to
-/// the logical size the .slint file declares, converted to physical pixels
-/// with `scale_factor`.
-pub fn resolve_panel_size(
-    measured: ScreenSize,
-    preferred_logical: ScreenSize,
-    scale_factor: f64,
-) -> ScreenSize {
-    if measured.width > 0.0 && measured.height > 0.0 {
-        return measured;
-    }
-    // A window that has never been shown can report a scale factor of 0
-    // too; multiplying by it would collapse the fallback right back to
-    // 0x0, so anything not usefully positive is treated as 1:1.
+/// This is always derived from `preferred_logical` (the size the .slint
+/// file declares) rather than read back from `slint::Window::size()` -
+/// `size()` reflects whatever the OS actually created the window at, which
+/// on Windows can be a size restored from that window's own placement
+/// memory (keyed by exe path/window identity) rather than the app's
+/// current request, observed directly: changing the .slint file's
+/// preferred size and relaunching had no visible effect once the window
+/// had been created once before. Explicitly setting the size on every show
+/// makes it solely this app's decision, not the OS's.
+pub fn resolve_panel_size(preferred_logical: ScreenSize, scale_factor: f64) -> ScreenSize {
+    // A window that has never been shown can report a scale factor of 0;
+    // multiplying by it would collapse the size to 0x0.
     let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor
     } else {
@@ -148,40 +143,26 @@ mod tests {
         assert_eq!(position.y, 8.0);
     }
 
-    const ZERO: ScreenSize = ScreenSize { width: 0.0, height: 0.0 };
-
     #[test]
-    fn keeps_the_measured_size_once_the_window_has_been_shown() {
-        let measured = ScreenSize { width: 540.0, height: 720.0 };
-        assert_eq!(resolve_panel_size(measured, PANEL, 1.5), measured);
+    fn uses_the_preferred_size_unscaled_at_100_percent() {
+        assert_eq!(resolve_panel_size(PANEL, 1.0), PANEL);
     }
 
     #[test]
-    fn falls_back_to_the_preferred_size_when_the_window_has_never_been_shown() {
-        assert_eq!(resolve_panel_size(ZERO, PANEL, 1.0), PANEL);
-    }
-
-    #[test]
-    fn scales_the_fallback_size_to_physical_pixels() {
+    fn scales_the_preferred_size_to_physical_pixels() {
         // 150% display scaling: 360x480 logical is 540x720 physical.
         assert_eq!(
-            resolve_panel_size(ZERO, PANEL, 1.5),
+            resolve_panel_size(PANEL, 1.5),
             ScreenSize { width: 540.0, height: 720.0 }
         );
     }
 
     #[test]
-    fn falls_back_when_only_one_measured_dimension_is_zero() {
-        let half_measured = ScreenSize { width: 360.0, height: 0.0 };
-        assert_eq!(resolve_panel_size(half_measured, PANEL, 1.0), PANEL);
-    }
-
-    #[test]
     fn treats_an_unusable_scale_factor_as_one_to_one() {
         // A window that has never been shown can report a scale factor of
-        // 0; multiplying by it would collapse the fallback back to 0x0.
-        assert_eq!(resolve_panel_size(ZERO, PANEL, 0.0), PANEL);
-        assert_eq!(resolve_panel_size(ZERO, PANEL, f64::NAN), PANEL);
+        // 0; multiplying by it would collapse the size to 0x0.
+        assert_eq!(resolve_panel_size(PANEL, 0.0), PANEL);
+        assert_eq!(resolve_panel_size(PANEL, f64::NAN), PANEL);
     }
 
     #[test]

@@ -84,8 +84,8 @@ export component MainWindow inherits Window {
     title: "Vorssaint";
     no-frame: true;
     always-on-top: true;
-    preferred-width: 360px;
-    preferred-height: 480px;
+    preferred-width: 460px;
+    preferred-height: 620px;
     background: #161616;
 
     in property <bool> show_sys_monitor;
@@ -208,7 +208,7 @@ export component MainWindow inherits Window {
                     }
 
                     Text {
-                        text: "RAM  " + system-stats.ram-used-gb + " / " + system-stats.ram-total-gb + " GB";
+                        text: "RAM  " + (Math.round(system-stats.ram-used-gb * 10) / 10) + " / " + (Math.round(system-stats.ram-total-gb * 10) / 10) + " GB";
                         color: #e0e0e0;
                     }
 
@@ -223,12 +223,12 @@ export component MainWindow inherits Window {
                     }
 
                     Text {
-                        text: "Disk  " + system-stats.disk-used-gb + " / " + system-stats.disk-total-gb + " GB";
+                        text: "Disk  " + (Math.round(system-stats.disk-used-gb * 10) / 10) + " / " + (Math.round(system-stats.disk-total-gb * 10) / 10) + " GB";
                         color: #e0e0e0;
                     }
 
                     Text {
-                        text: "  R " + system-stats.disk-read-mbps + " MB/s  W " + system-stats.disk-write-mbps + " MB/s";
+                        text: "  R " + (Math.round(system-stats.disk-read-mbps * 10) / 10) + " MB/s  W " + (Math.round(system-stats.disk-write-mbps * 10) / 10) + " MB/s";
                         font-size: 11px;
                         color: #b0b0b0;
                     }
@@ -323,7 +323,7 @@ export component MainWindow inherits Window {
                         }
 
                         Text {
-                            text: "CPU " + Math.round(distro.cpu-percent) + "%  RAM " + Math.round(distro.ram-used-mb) + "/" + Math.round(distro.ram-total-mb) + " MB  Disk " + distro.disk-used-gb + "/" + distro.disk-total-gb + " GB";
+                            text: "CPU " + Math.round(distro.cpu-percent) + "%  RAM " + Math.round(distro.ram-used-mb) + "/" + Math.round(distro.ram-total-mb) + " MB  Disk " + (Math.round(distro.disk-used-gb * 10) / 10) + "/" + (Math.round(distro.disk-total-gb * 10) / 10) + " GB";
                             font-size: 11px;
                             color: #b0b0b0;
                         }
