@@ -9,7 +9,7 @@ mod tray_menu {
 use slint::Model;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vorssaint_core::registry::ModuleRegistry;
 use vorssaint_core::settings::{self, Settings};
 
@@ -66,6 +66,11 @@ fn main() {
 
     let last_tray_rect: Rc<Cell<Option<vorssaint_core::panel_position::ScreenRect>>> =
         Rc::new(Cell::new(None));
+    // When the dismiss timer last hid the panel on its own. Set only by
+    // that timer - a user-driven hide isn't an auto-dismiss - and read by
+    // `toggle_panel` to tell "the user clicked to close" apart from "the
+    // user wants it open again". See `should_reopen_after_dismiss`.
+    let last_auto_dismiss: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
     let settings_window = Rc::new(RefCell::new(None::<SettingsWindow>));
     let mixer_window = Rc::new(RefCell::new(None::<MixerWindowState>));
     let clipboard_window = Rc::new(RefCell::new(None::<ClipboardHistoryWindow>));
@@ -184,6 +189,7 @@ fn main() {
         let settings_window = settings_window.clone();
         let displays_model = displays_model.clone();
         let last_tray_rect = last_tray_rect.clone();
+        let last_auto_dismiss = last_auto_dismiss.clone();
         tray_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(200),
@@ -193,7 +199,12 @@ fn main() {
                         slint::quit_event_loop().ok();
                     } else if event.id.0 == show_id {
                         if let Some(window) = window_weak.upgrade() {
-                            show_panel_near_tray(&window, last_tray_rect.get());
+                            show_panel_near_tray(
+                                &window,
+                                last_tray_rect.get(),
+                                &registry,
+                                &displays_model,
+                            );
                         }
                     } else if event.id.0 == settings_id {
                         open_settings_window(
@@ -221,7 +232,13 @@ fn main() {
                         let screen_rect = to_screen_rect(rect);
                         last_tray_rect.set(Some(screen_rect));
                         if let Some(window) = window_weak.upgrade() {
-                            toggle_panel(&window, screen_rect);
+                            toggle_panel(
+                                &window,
+                                screen_rect,
+                                &last_auto_dismiss,
+                                &registry,
+                                &displays_model,
+                            );
                         }
                     }
                 }
@@ -246,8 +263,15 @@ fn main() {
             slint::TimerMode::Repeated,
             Duration::from_millis(500),
             move || {
+                // Only while the panel is actually on screen - it spends
+                // most of the app's life hidden, and a refresh means COM
+                // audio-session enumeration, a clipboard history clone and
+                // fresh models nobody can see. `position_and_show` does one
+                // refresh as the panel opens, so it never shows stale data.
                 if let Some(window) = window_weak.upgrade() {
-                    refresh_dashboard(&window, &displays_model, &registry.borrow());
+                    if window.window().is_visible() {
+                        refresh_dashboard(&window, &displays_model, &registry.borrow());
+                    }
                 }
                 if let Some(state) = mixer_window.borrow().as_ref() {
                     refresh_mixer_window(state, &registry.borrow(), &settings.borrow());
@@ -273,6 +297,7 @@ fn main() {
     let dismiss_timer = slint::Timer::default();
     {
         let window_weak = window.as_weak();
+        let last_auto_dismiss = last_auto_dismiss.clone();
         dismiss_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(150),
@@ -283,14 +308,11 @@ fn main() {
                 if !window.window().is_visible() {
                     return;
                 }
-                let Some(hwnd) = panel_hwnd(&window) else {
+                if foreground_is_own_process() {
                     return;
-                };
-                let foreground =
-                    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-                if foreground != hwnd {
-                    let _ = window.window().hide();
                 }
+                let _ = window.window().hide();
+                last_auto_dismiss.set(Some(Instant::now()));
             },
         );
     }
@@ -320,28 +342,71 @@ fn primary_screen_size() -> vorssaint_core::panel_position::ScreenSize {
     }
 }
 
+/// The panel's logical size as declared by `MainWindow`'s
+/// `preferred-width`/`preferred-height` in `ui/src/main_window.slint`.
+/// Slint exposes no way to read those back at runtime, so this mirrors
+/// them by hand and has to be updated alongside the .slint file; it is
+/// only ever a fallback (see `resolve_panel_size`), so drifting by a few
+/// pixels costs a slightly-off first open, not a broken panel.
+const PANEL_PREFERRED_LOGICAL_SIZE: vorssaint_core::panel_position::ScreenSize =
+    vorssaint_core::panel_position::ScreenSize { width: 360.0, height: 480.0 };
+
 /// Positions the panel using `tray_rect` (the tray icon's on-screen
-/// bounds) and shows it.
-fn position_and_show(window: &MainWindow, tray_rect: vorssaint_core::panel_position::ScreenRect) {
+/// bounds), refreshes its contents, and shows it.
+fn position_and_show(
+    window: &MainWindow,
+    tray_rect: vorssaint_core::panel_position::ScreenRect,
+    registry: &Rc<RefCell<ModuleRegistry>>,
+    displays_model: &slint::VecModel<DisplayRow>,
+) {
     let handle = window.window();
-    let panel_size = handle.size();
+    let measured = handle.size();
+    // `handle.size()` is 0x0 until the window has been shown once, and the
+    // panel starts hidden - without the fallback the first open would lay
+    // out a 0x0 panel and land in the wrong corner as a sliver.
+    let panel_size = vorssaint_core::panel_position::resolve_panel_size(
+        vorssaint_core::panel_position::ScreenSize {
+            width: measured.width as f64,
+            height: measured.height as f64,
+        },
+        PANEL_PREFERRED_LOGICAL_SIZE,
+        handle.scale_factor() as f64,
+    );
     let position = vorssaint_core::panel_position::compute_panel_position(
         tray_rect,
-        vorssaint_core::panel_position::ScreenSize {
-            width: panel_size.width as f64,
-            height: panel_size.height as f64,
-        },
+        panel_size,
         primary_screen_size(),
     );
     handle.set_position(slint::PhysicalPosition::new(position.x as i32, position.y as i32));
+
+    // The 500ms panel timer only refreshes while the panel is visible, so
+    // fill the tiles in before the first frame rather than opening on data
+    // frozen at whatever it was when the panel was last closed.
+    refresh_dashboard(window, displays_model, &registry.borrow());
+
     let _ = handle.show();
+
+    // Don't leave activation entirely to winit's defaults: if the panel
+    // came up without the foreground, the dismiss timer would hide it
+    // again within a tick and the panel would just blink. This is the same
+    // thing tray-icon does before showing its own menu.
+    if let Some(hwnd) = panel_hwnd(window) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+        }
+    }
 }
 
 /// Used by the tray menu's "Show Vorssaint" item, which has no click
 /// position of its own - falls back to the primary screen's bottom-right
 /// corner if the tray icon's rect hasn't been observed yet (e.g. before
 /// the very first hover or click).
-fn show_panel_near_tray(window: &MainWindow, tray_rect: Option<vorssaint_core::panel_position::ScreenRect>) {
+fn show_panel_near_tray(
+    window: &MainWindow,
+    tray_rect: Option<vorssaint_core::panel_position::ScreenRect>,
+    registry: &Rc<RefCell<ModuleRegistry>>,
+    displays_model: &slint::VecModel<DisplayRow>,
+) {
     let screen_size = primary_screen_size();
     let tray_rect = tray_rect.unwrap_or(vorssaint_core::panel_position::ScreenRect {
         x: screen_size.width - 8.0,
@@ -349,17 +414,62 @@ fn show_panel_near_tray(window: &MainWindow, tray_rect: Option<vorssaint_core::p
         width: 0.0,
         height: 0.0,
     });
-    position_and_show(window, tray_rect);
+    position_and_show(window, tray_rect, registry, displays_model);
 }
 
 /// Left-click handler: hides the panel if it's already open, otherwise
-/// positions and shows it.
-fn toggle_panel(window: &MainWindow, tray_rect: vorssaint_core::panel_position::ScreenRect) {
+/// positions and shows it - unless the dismiss timer beat the click to it,
+/// in which case the click has already had its effect and is absorbed.
+fn toggle_panel(
+    window: &MainWindow,
+    tray_rect: vorssaint_core::panel_position::ScreenRect,
+    last_auto_dismiss: &Cell<Option<Instant>>,
+    registry: &Rc<RefCell<ModuleRegistry>>,
+    displays_model: &slint::VecModel<DisplayRow>,
+) {
     if window.window().is_visible() {
         let _ = window.window().hide();
+        last_auto_dismiss.set(None);
         return;
     }
-    position_and_show(window, tray_rect);
+
+    let since_dismiss = last_auto_dismiss.get().map(|at| at.elapsed());
+    if !vorssaint_core::panel_position::should_reopen_after_dismiss(
+        since_dismiss,
+        vorssaint_core::panel_position::DISMISS_DEBOUNCE,
+    ) {
+        // Cleared so a *second*, deliberate click within the same window
+        // still opens the panel instead of being absorbed as well.
+        last_auto_dismiss.set(None);
+        return;
+    }
+
+    position_and_show(window, tray_rect, registry, displays_model);
+}
+
+/// Whether the window the user is currently working in belongs to this
+/// process. Settings, the volume mixer and clipboard history are separate
+/// windows of this same app that the panel itself opens, so comparing
+/// against the panel's exact HWND would dismiss the panel the moment one
+/// of them takes focus.
+///
+/// A null foreground window - which Windows reports while activation is
+/// being handed over - counts as ours: nothing has actually taken focus
+/// away yet, and dismissing on that transient state would close the panel
+/// out from under its own activation.
+fn foreground_is_own_process() -> bool {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.is_invalid() {
+        return true;
+    }
+    let mut process_id = 0u32;
+    unsafe { GetWindowThreadProcessId(foreground, Some(&mut process_id)) };
+    // A zero process id means the call failed; treat an unidentifiable
+    // foreground window as somebody else's.
+    process_id != 0 && process_id == unsafe { GetCurrentProcessId() }
 }
 
 /// The panel's own HWND, via Slint's raw-window-handle integration.
