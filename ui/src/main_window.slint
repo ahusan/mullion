@@ -96,6 +96,13 @@ component TabButton inherits Rectangle {
 component Sparkline inherits Path {
     width: 100%;
     height: 24px;
+    // `Path`'s built-in layout info hardcodes stretch: 1.0 regardless of
+    // the explicit height above, so without this a Sparkline inside a
+    // VerticalLayout grows to consume any leftover vertical space instead
+    // of sitting at its declared 24px - the drawn line then renders
+    // correctly-sized but pinned to the bottom of an oversized cell,
+    // showing up as a large gap above it.
+    vertical-stretch: 0;
     viewbox-width: 100;
     viewbox-height: 24;
     // Without this, `Path` defaults to `contain` - a uniform scale-to-fit
@@ -113,7 +120,13 @@ export component MainWindow inherits Window {
     always-on-top: true;
     preferred-width: 460px;
     preferred-height: 620px;
-    background: #161616;
+    // Transparent so the rounded-rect panel below shows real desktop
+    // through its corners instead of square black ones - unverified
+    // against this machine's actual femtovg-on-Windows render path until
+    // someone looks at it running; if it renders as a plain black square
+    // instead, the fallback is reverting this to `#161616` and dropping
+    // the border-radius below.
+    background: transparent;
 
     in property <bool> show_sys_monitor;
     in property <bool> show_volume_mixer;
@@ -165,6 +178,11 @@ export component MainWindow inherits Window {
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
     callback quit();
+
+    Rectangle {
+        background: #161616;
+        border-radius: 12px;
+        clip: true;
 
     VerticalBox {
         padding: 10px;
@@ -238,6 +256,14 @@ export component MainWindow inherits Window {
                 spacing: 8px;
 
                 if effective-tab == 0: VerticalLayout {
+                    // Without this, VerticalLayout's default alignment
+                    // (`stretch`) shares out any leftover height amongst
+                    // ALL children once every child's own stretch factor
+                    // is 0 (Text/SectionTitle always are; Sparkline is
+                    // pinned to 0 above) - `start` packs children at their
+                    // natural size instead, leaving unused height after
+                    // the last one rather than distributed as gaps.
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "SYSTEM MONITOR"; }
 
@@ -300,6 +326,7 @@ export component MainWindow inherits Window {
                 }
 
                 if effective-tab == 1: VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "NETWORK"; }
 
@@ -330,6 +357,7 @@ export component MainWindow inherits Window {
                 }
 
                 if effective-tab == 2: VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "DISK"; }
 
@@ -365,6 +393,7 @@ export component MainWindow inherits Window {
                 }
 
                 if effective-tab == 3: VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "VOLUME MIXER"; }
 
@@ -410,6 +439,7 @@ export component MainWindow inherits Window {
                 }
 
                 if effective-tab == 4: VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "CLIPBOARD HISTORY"; }
 
@@ -436,6 +466,7 @@ export component MainWindow inherits Window {
                 }
 
                 if effective-tab == 5: VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "WSL MONITOR"; }
 
@@ -461,6 +492,7 @@ export component MainWindow inherits Window {
                 }
 
                 if effective-tab == 6: VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "SCREEN CAPTURE"; }
 
@@ -487,6 +519,7 @@ export component MainWindow inherits Window {
                 }
 
                 if effective-tab == 7: VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "DISPLAYS"; }
 
@@ -581,5 +614,6 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
     }
 }
