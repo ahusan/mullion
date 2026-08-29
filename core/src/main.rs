@@ -937,27 +937,46 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
 
                 window.set_system_stats(SystemStatsRow {
                     cpu_percent: stats.cpu_percent,
-                    cpu_history_path: sparkline::sparkline_path(&cpu_values, 100.0, 100.0, 24.0)
-                        .into(),
+                    cpu_history_path: sparkline::sparkline_path(
+                        &cpu_values,
+                        0.0,
+                        100.0,
+                        100.0,
+                        24.0,
+                    )
+                    .into(),
                     ram_used_gb: (stats.ram_used_bytes as f64 / GIB) as f32,
                     ram_total_gb: (stats.ram_total_bytes as f64 / GIB) as f32,
                     ram_percent: stats.ram_percent,
                     ram_pressure: sys_monitor::memory_pressure(stats.ram_percent)
                         .as_str()
                         .into(),
-                    ram_history_path: sparkline::sparkline_path(&ram_values, 100.0, 100.0, 24.0)
-                        .into(),
+                    ram_history_path: sparkline::sparkline_path(
+                        &ram_values,
+                        0.0,
+                        100.0,
+                        100.0,
+                        24.0,
+                    )
+                    .into(),
                     gpu_available: stats.gpu.available,
                     gpu_percent: stats.gpu.percent,
                     gpu_temp_c: stats.gpu.temp_c,
-                    gpu_history_path: sparkline::sparkline_path(&gpu_values, 100.0, 100.0, 24.0)
-                        .into(),
+                    gpu_history_path: sparkline::sparkline_path(
+                        &gpu_values,
+                        0.0,
+                        100.0,
+                        100.0,
+                        24.0,
+                    )
+                    .into(),
                     net_down_kbps: (stats.network.down_bytes_per_sec / KIB) as f32,
                     net_up_kbps: (stats.network.up_bytes_per_sec / KIB) as f32,
                     net_down_total_mb: (totals.net_down_bytes as f64 / MIB) as f32,
                     net_up_total_mb: (totals.net_up_bytes as f64 / MIB) as f32,
                     net_down_history_path: sparkline::sparkline_path(
                         &net_down_values,
+                        0.0,
                         net_max,
                         100.0,
                         24.0,
@@ -965,6 +984,7 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
                     .into(),
                     net_up_history_path: sparkline::sparkline_path(
                         &net_up_values,
+                        0.0,
                         net_max,
                         100.0,
                         24.0,
@@ -978,6 +998,7 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
                     disk_write_total_mb: (totals.disk_write_bytes as f64 / MIB) as f32,
                     disk_read_history_path: sparkline::sparkline_path(
                         &disk_read_values,
+                        0.0,
                         disk_max,
                         100.0,
                         24.0,
@@ -985,6 +1006,7 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
                     .into(),
                     disk_write_history_path: sparkline::sparkline_path(
                         &disk_write_values,
+                        0.0,
                         disk_max,
                         100.0,
                         24.0,

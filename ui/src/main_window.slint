@@ -93,9 +93,13 @@ component TabButton inherits Rectangle {
     touch := TouchArea {}
 }
 
-component Sparkline inherits Path {
+// The line itself. Kept separate from `Sparkline` below because `Path`
+// only allows path-drawing elements (MoveTo/LineTo/...) as children - it
+// can't also host the axis-line `Rectangle`s, so those live on the
+// `Rectangle`-based wrapper instead, with this as one of its children.
+component SparklineLine inherits Path {
     width: 100%;
-    height: 24px;
+    height: 100%;
     // `Path`'s built-in layout info hardcodes stretch: 1.0 regardless of
     // the explicit height above, so without this a Sparkline inside a
     // VerticalLayout grows to consume any leftover vertical space instead
@@ -112,6 +116,36 @@ component Sparkline inherits Path {
     fit: fill;
     stroke-width: 1.5px;
     fill: transparent;
+}
+
+component Sparkline inherits Rectangle {
+    in property <string> commands;
+    in property <brush> stroke;
+
+    width: 100%;
+    height: 24px;
+    vertical-stretch: 0;
+
+    // Faint x/y reference lines so the trend line has a frame to read
+    // against instead of floating with no baseline.
+    Rectangle {
+        y: root.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: #333333;
+    }
+
+    Rectangle {
+        x: 0px;
+        width: 1px;
+        height: 100%;
+        background: #333333;
+    }
+
+    SparklineLine {
+        commands: root.commands;
+        stroke: root.stroke;
+    }
 }
 
 export component MainWindow inherits Window {

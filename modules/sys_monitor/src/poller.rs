@@ -193,6 +193,12 @@ unsafe fn run(
     }
 }
 
+/// `dwMemoryLoad` is a whole-integer 0-100 percentage - too coarse for a
+/// smooth sparkline, and it can disagree with a percentage computed from
+/// the exact byte counts returned alongside it. Deriving the percentage
+/// from `ullTotalPhys`/`ullAvailPhys` instead keeps every consumer (the
+/// numeric readout, the memory-pressure threshold, and the sparkline)
+/// reading the same precise value.
 unsafe fn read_ram() -> windows::core::Result<(u64, u64, f32)> {
     let mut status = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
@@ -207,7 +213,12 @@ unsafe fn read_ram() -> windows::core::Result<(u64, u64, f32)> {
     };
     GlobalMemoryStatusEx(&mut status)?;
     let used = status.ullTotalPhys.saturating_sub(status.ullAvailPhys);
-    Ok((used, status.ullTotalPhys, status.dwMemoryLoad as f32))
+    let percent = if status.ullTotalPhys > 0 {
+        (used as f64 / status.ullTotalPhys as f64 * 100.0) as f32
+    } else {
+        0.0
+    };
+    Ok((used, status.ullTotalPhys, percent))
 }
 
 /// Used/total bytes on the system drive (`%SystemDrive%`, almost always

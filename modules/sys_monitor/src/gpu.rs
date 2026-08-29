@@ -23,7 +23,11 @@ impl GpuSource {
     }
 
     /// (utilization percent, temperature Celsius) for the first GPU.
-    /// Multi-GPU systems only report the first device for now.
+    /// Multi-GPU systems only report the first device for now. Both values
+    /// are whole-integer at the driver level (NVML itself reports no finer
+    /// grain) - unlike RAM's `dwMemoryLoad`, there's no byte-level ratio to
+    /// derive a more precise percentage from, so this is a hardware/driver
+    /// ceiling rather than something to fix here.
     pub fn sample(&self) -> Option<(f32, f32)> {
         let device = self.nvml.device_by_index(0).ok()?;
         let percent = device.utilization_rates().ok()?.gpu as f32;
