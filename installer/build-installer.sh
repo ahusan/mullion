@@ -50,6 +50,12 @@ makensis -V2 \
   "-DOUTFILE=$OUTFILE" \
   "$REPO_ROOT/installer/nsis/mullion.nsi"
 
+# The installer ships unsigned, so a checksum is the only way for someone
+# to confirm the download matches what was built here. Written next to the
+# installer and published alongside it on the release.
+( cd "$DIST" && sha256sum "$(basename "$OUTFILE")" > "$(basename "$OUTFILE").sha256" )
+
 echo
 echo "Built $OUTFILE"
 du -h "$OUTFILE" | cut -f1 | xargs echo "Size:"
+echo "SHA256: $(cut -d' ' -f1 < "$OUTFILE.sha256")"

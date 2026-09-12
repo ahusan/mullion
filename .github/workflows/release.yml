@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and publish (e.g. v0.1.0)"
+        required: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-pc-windows-gnu
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish the installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Install the mingw toolchain and NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nsis
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test before shipping
+        # Host target: see the note in ci.yml - the Windows-only tests need a
+        # real Windows process, which a Linux runner doesn't have.
+        run: cargo test --workspace --lib
+
+      - name: Check the tag matches the crate version
+        # A tag that disagrees with Cargo.toml produces an installer whose
+        # filename, version resource and Add/Remove Programs entry all
+        # contradict the release it's attached to.
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          CRATE_VERSION="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+          if [ "$TAG" != "v$CRATE_VERSION" ]; then
+            echo "::error::tag $TAG does not match Cargo.toml version $CRATE_VERSION"
+            exit 1
+          fi
+
+      - name: Build the installer
+        run: installer/build-installer.sh
+
+      # Mullion ships unsigned: publicly-trusted code-signing keys must live
+      # on a hardware token or cloud HSM, which a project this size doesn't
+      # warrant. The checksum below is what lets someone verify a download.
+      # To sign later, add a step here before the upload.
+      - name: Show what will be published
+        run: |
+          ls -la dist/
+          cat dist/*.sha256
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          draft: true
+          generate_release_notes: true
+          files: |
+            dist/Mullion-Setup-*.exe
+            dist/Mullion-Setup-*.exe.sha256
+          body: |
+            ## Install
+
+            Download `Mullion-Setup-<version>.exe` and run it. It installs for
+            the current user only, so there is no administrator prompt.
+
+            **Windows will warn you on first run.** The installer is unsigned —
+            a publicly-trusted certificate requires a hardware token or cloud
+            HSM, which this project doesn't carry. Click **More info → Run
+            anyway**. To confirm the download is intact first:
+
+            ```powershell
+            Get-FileHash .\Mullion-Setup-<version>.exe -Algorithm SHA256
+            ```
+
+            and compare against the `.sha256` file published alongside it.
+
+            Built from this tag by GitHub Actions — the workflow log shows the
+            exact commit and the checksum it produced.

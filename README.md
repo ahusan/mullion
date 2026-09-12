@@ -27,10 +27,26 @@ KVMs that it shouldn't be assumed to work.
 
 ## Installing
 
-Grab `Mullion-Setup-<version>.exe` and run it. It installs per-user into
+Download `Mullion-Setup-<version>.exe` from the
+[latest release](../../releases/latest) and run it. It installs per-user into
 `%LOCALAPPDATA%\Programs\Mullion`, so there's no administrator prompt, and it
 offers a Start Menu shortcut and a "start at sign-in" option. Uninstall from
 Add/Remove Programs like anything else.
+
+**Windows will warn you the first time.** Mullion is unsigned: publicly-trusted
+code-signing keys have to live on a hardware token or a cloud HSM, which isn't
+worth it for a project this size. SmartScreen will say "Windows protected your
+PC" — click **More info → Run anyway**.
+
+If you'd rather check the download first, every release publishes a `.sha256`
+alongside the installer:
+
+```powershell
+Get-FileHash .\Mullion-Setup-<version>.exe -Algorithm SHA256
+```
+
+Releases are built from a tag by GitHub Actions, so the workflow log shows the
+commit each installer came from and the checksum it produced.
 
 Settings live in `%APPDATA%\Mullion\config.toml` and survive uninstalling. An
 existing `vorssaint-win` config is picked up automatically on first run.
@@ -82,3 +98,9 @@ in `PROJECT_PLAN.md`.
   mid-drag can't yank the control backwards. See
   `modules/volume_mixer/src/commands.rs`.
 - No telemetry and no network calls.
+
+Design notes for individual subsystems live in [`docs/specs/`](docs/specs).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

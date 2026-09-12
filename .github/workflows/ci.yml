@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-pc-windows-gnu
+
+jobs:
+  check:
+    name: Check, lint and test
+    # Mullion is a Windows app but is developed and released by
+    # cross-compiling from Linux, so CI runs the same way the maintainer's
+    # machine does. Testing on windows-latest would exercise a toolchain
+    # (MSVC) that nothing actually ships.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the mingw cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.TARGET }}
+
+      - name: Clippy
+        run: cargo clippy --workspace --target $TARGET --all-targets -- -D warnings
+
+      - name: Test
+        # Runs on the host target, not the Windows one. Every module gates
+        # its Win32 surface behind cfg(windows), so 95 of the 98 tests -
+        # settings, the module registry, volume command coalescing and echo
+        # suppression, sparklines, snap zones - are pure logic that runs
+        # natively here. The Windows-only remainder needs a real Windows
+        # process; clippy and the release build below still compile all of
+        # it for the Windows target, so nothing goes unchecked at compile
+        # time. Locally `cargo test --target $TARGET` runs the full set via
+        # WSL interop.
+        run: cargo test --workspace --lib
+
+      - name: Build release
+        run: cargo build --workspace --target $TARGET --release
+
+      - name: Confirm the icon is embedded
+        # A build.rs that silently skips resource embedding still produces a
+        # working exe, so the failure mode is invisible without this check.
+        run: |
+          if ! x86_64-w64-mingw32-objdump -h \
+              target/$TARGET/release/mullion.exe | grep -q '\.rsrc'; then
+            echo "::error::mullion.exe has no .rsrc section - the icon was not embedded"
+            exit 1
+          fi
+
+  icon:
+    name: Icon is reproducible
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Regenerate and compare
+        # The .ico is committed but generated; this catches the generator and
+        # the committed artwork drifting apart.
+        run: |
+          python3 assets/generate_icon.py
+          git diff --exit-code -- assets/ \
+            || (echo "::error::assets/ is stale - rerun assets/generate_icon.py and commit"; exit 1)
