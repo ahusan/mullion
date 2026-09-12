@@ -15,16 +15,19 @@ export struct TrayReadoutRow {
 }
 
 export component SettingsWindow inherits Window {
-    title: "Vorssaint Settings";
+    title: "Mullion Settings";
     preferred-width: 460px;
     preferred-height: 560px;
     background: #161616;
 
     in property <[ModuleRow]> modules;
     in property <[TrayReadoutRow]> tray_readouts;
+    in property <bool> autostart_enabled;
+    in property <string> autostart_error;
 
     callback toggle-module(string, bool);
     callback toggle-tray-readout(string, bool);
+    callback toggle-autostart(bool);
 
     VerticalBox {
         Text {
@@ -113,6 +116,32 @@ export component SettingsWindow inherits Window {
                             toggle-tray-readout(readout.key, self.checked);
                         }
                     }
+                }
+
+                Rectangle {
+                    height: 1px;
+                }
+
+                Text {
+                    text: "Startup";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: #e0e0e0;
+                }
+
+                CheckBox {
+                    text: "Start Mullion when I sign in";
+                    checked: autostart_enabled;
+                    toggled => {
+                        toggle-autostart(self.checked);
+                    }
+                }
+
+                if autostart_error != "": Text {
+                    text: autostart_error;
+                    font-size: 11px;
+                    color: #d97757;
+                    wrap: word-wrap;
                 }
             }
         }
