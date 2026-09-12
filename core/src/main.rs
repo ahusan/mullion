@@ -10,9 +10,9 @@ use slint::Model;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use vorssaint_core::registry::ModuleRegistry;
-use vorssaint_core::settings::{self, Settings};
-use vorssaint_core::sparkline;
+use mullion_core::registry::ModuleRegistry;
+use mullion_core::settings::{self, Settings};
+use mullion_core::sparkline;
 
 /// The mixer panel plus a persistent `sessions` model, held across polls so
 /// refreshing it updates existing rows in place (`VecModel::set_row_data`)
@@ -22,6 +22,15 @@ use vorssaint_core::sparkline;
 struct MixerWindowState {
     window: VolumeMixerWindow,
     sessions_model: Rc<slint::VecModel<AudioSessionRow>>,
+}
+
+/// The dashboard's persistent row models, kept across refreshes so each
+/// tile updates in place rather than rebuilding every row's widgets twice a
+/// second - see `sync_rows` for why that matters under a slider drag.
+#[derive(Default, Clone)]
+struct DashboardModels {
+    displays: Rc<slint::VecModel<DisplayRow>>,
+    volume_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
 }
 
 /// Modules with a dashboard tile. window_snap and switcher are hotkey-only -
@@ -46,8 +55,16 @@ const TRAY_READOUTS: &[(&str, &str)] = &[
 ];
 
 fn main() {
+    // Before the tray icon or any module hooks: a second copy must not
+    // register a competing hotkey or a duplicate tray icon. The running
+    // instance surfaces its panel instead (see `single_instance`).
+    let instance = match mullion_core::single_instance::claim() {
+        mullion_core::single_instance::Claim::Acquired(guard) => guard,
+        mullion_core::single_instance::Claim::AlreadyRunning => return,
+    };
+
     let settings = Rc::new(RefCell::new(settings::load()));
-    let registry = Rc::new(RefCell::new(vorssaint_core::build_registry()));
+    let registry = Rc::new(RefCell::new(mullion_core::build_registry()));
     registry
         .borrow_mut()
         .init_enabled(&settings.borrow().modules);
@@ -61,11 +78,12 @@ fn main() {
     tray.tray_icon.set_show_menu_on_left_click(false);
 
     let window = MainWindow::new().expect("failed to create main window");
-    let displays_model = Rc::new(slint::VecModel::<DisplayRow>::default());
-    window.set_displays(displays_model.clone().into());
-    refresh_dashboard(&window, &displays_model, &registry.borrow());
+    let models = DashboardModels::default();
+    window.set_displays(models.displays.clone().into());
+    window.set_volume_sessions(models.volume_sessions.clone().into());
+    refresh_dashboard(&window, &models, &registry.borrow());
 
-    let last_tray_rect: Rc<Cell<Option<vorssaint_core::panel_position::ScreenRect>>> =
+    let last_tray_rect: Rc<Cell<Option<mullion_core::panel_position::ScreenRect>>> =
         Rc::new(Cell::new(None));
     // When the dismiss timer last hid the panel on its own. Set only by
     // that timer - a user-driven hide isn't an auto-dismiss - and read by
@@ -80,14 +98,14 @@ fn main() {
         let registry = registry.clone();
         let settings = settings.clone();
         let window_weak = window.as_weak();
-        let displays_model = displays_model.clone();
+        let models = models.clone();
         let settings_window = settings_window.clone();
         window.on_open_settings(move || {
             open_settings_window(
                 &registry,
                 &settings,
                 &window_weak,
-                &displays_model,
+                &models,
                 &settings_window,
             );
         });
@@ -121,9 +139,7 @@ fn main() {
                 .borrow()
                 .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
             {
-                if let Err(e) = mixer.set_master_volume(level) {
-                    eprintln!("vorssaint-win: {e}");
-                }
+                mixer.set_master_volume(level);
             }
         });
     }
@@ -135,9 +151,7 @@ fn main() {
                 .borrow()
                 .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
             {
-                if let Err(e) = mixer.set_master_muted(muted) {
-                    eprintln!("vorssaint-win: {e}");
-                }
+                mixer.set_master_muted(muted);
             }
         });
     }
@@ -188,7 +202,7 @@ fn main() {
         let registry = registry.clone();
         let settings = settings.clone();
         let settings_window = settings_window.clone();
-        let displays_model = displays_model.clone();
+        let models = models.clone();
         let last_tray_rect = last_tray_rect.clone();
         let last_auto_dismiss = last_auto_dismiss.clone();
         tray_timer.start(
@@ -204,7 +218,7 @@ fn main() {
                                 &window,
                                 last_tray_rect.get(),
                                 &registry,
-                                &displays_model,
+                                &models,
                             );
                         }
                     } else if event.id.0 == settings_id {
@@ -212,7 +226,7 @@ fn main() {
                             &registry,
                             &settings,
                             &window_weak,
-                            &displays_model,
+                            &models,
                             &settings_window,
                         );
                     }
@@ -238,7 +252,7 @@ fn main() {
                                 screen_rect,
                                 &last_auto_dismiss,
                                 &registry,
-                                &displays_model,
+                                &models,
                             );
                         }
                     }
@@ -259,7 +273,7 @@ fn main() {
         let mixer_window = mixer_window.clone();
         let clipboard_window = clipboard_window.clone();
         let tray = tray.clone();
-        let displays_model = displays_model.clone();
+        let models = models.clone();
         panel_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(500),
@@ -271,7 +285,7 @@ fn main() {
                 // refresh as the panel opens, so it never shows stale data.
                 if let Some(window) = window_weak.upgrade() {
                     if window.window().is_visible() {
-                        refresh_dashboard(&window, &displays_model, &registry.borrow());
+                        refresh_dashboard(&window, &models, &registry.borrow());
                     }
                 }
                 if let Some(state) = mixer_window.borrow().as_ref() {
@@ -299,6 +313,9 @@ fn main() {
     {
         let window_weak = window.as_weak();
         let last_auto_dismiss = last_auto_dismiss.clone();
+        let registry = registry.clone();
+        let models = models.clone();
+        let last_tray_rect = last_tray_rect.clone();
         dismiss_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(150),
@@ -306,6 +323,12 @@ fn main() {
                 let Some(window) = window_weak.upgrade() else {
                     return;
                 };
+                // Someone launched the app again while it was already
+                // running; treat it as "show me the panel".
+                if instance.take_show_request() {
+                    show_panel_near_tray(&window, last_tray_rect.get(), &registry, &models);
+                    return;
+                }
                 if !window.window().is_visible() {
                     return;
                 }
@@ -324,8 +347,8 @@ fn main() {
     drop(tray);
 }
 
-fn to_screen_rect(rect: tray_icon::Rect) -> vorssaint_core::panel_position::ScreenRect {
-    vorssaint_core::panel_position::ScreenRect {
+fn to_screen_rect(rect: tray_icon::Rect) -> mullion_core::panel_position::ScreenRect {
+    mullion_core::panel_position::ScreenRect {
         x: rect.position.x,
         y: rect.position.y,
         width: rect.size.width as f64,
@@ -333,11 +356,11 @@ fn to_screen_rect(rect: tray_icon::Rect) -> vorssaint_core::panel_position::Scre
     }
 }
 
-fn primary_screen_size() -> vorssaint_core::panel_position::ScreenSize {
+fn primary_screen_size() -> mullion_core::panel_position::ScreenSize {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
     let (width, height) =
         unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-    vorssaint_core::panel_position::ScreenSize {
+    mullion_core::panel_position::ScreenSize {
         width: width as f64,
         height: height as f64,
     }
@@ -349,16 +372,16 @@ fn primary_screen_size() -> vorssaint_core::panel_position::ScreenSize {
 /// them by hand and has to be updated alongside the .slint file; it is
 /// only ever a fallback (see `resolve_panel_size`), so drifting by a few
 /// pixels costs a slightly-off first open, not a broken panel.
-const PANEL_PREFERRED_LOGICAL_SIZE: vorssaint_core::panel_position::ScreenSize =
-    vorssaint_core::panel_position::ScreenSize { width: 460.0, height: 620.0 };
+const PANEL_PREFERRED_LOGICAL_SIZE: mullion_core::panel_position::ScreenSize =
+    mullion_core::panel_position::ScreenSize { width: 460.0, height: 620.0 };
 
 /// Positions the panel using `tray_rect` (the tray icon's on-screen
 /// bounds), refreshes its contents, and shows it.
 fn position_and_show(
     window: &MainWindow,
-    tray_rect: vorssaint_core::panel_position::ScreenRect,
+    tray_rect: mullion_core::panel_position::ScreenRect,
     registry: &Rc<RefCell<ModuleRegistry>>,
-    displays_model: &slint::VecModel<DisplayRow>,
+    models: &DashboardModels,
 ) {
     let handle = window.window();
     // Windows can restore this window's size from its own window-placement
@@ -371,7 +394,7 @@ fn position_and_show(
     // window-creation size, makes the panel's size solely this app's
     // decision.
     let scale_factor = handle.scale_factor() as f64;
-    let panel_size = vorssaint_core::panel_position::resolve_panel_size(
+    let panel_size = mullion_core::panel_position::resolve_panel_size(
         PANEL_PREFERRED_LOGICAL_SIZE,
         scale_factor,
     );
@@ -379,7 +402,7 @@ fn position_and_show(
         panel_size.width as u32,
         panel_size.height as u32,
     ));
-    let position = vorssaint_core::panel_position::compute_panel_position(
+    let position = mullion_core::panel_position::compute_panel_position(
         tray_rect,
         panel_size,
         primary_screen_size(),
@@ -389,7 +412,7 @@ fn position_and_show(
     // The 500ms panel timer only refreshes while the panel is visible, so
     // fill the tiles in before the first frame rather than opening on data
     // frozen at whatever it was when the panel was last closed.
-    refresh_dashboard(window, displays_model, &registry.borrow());
+    refresh_dashboard(window, models, &registry.borrow());
 
     let _ = handle.show();
 
@@ -404,24 +427,24 @@ fn position_and_show(
     }
 }
 
-/// Used by the tray menu's "Show Vorssaint" item, which has no click
+/// Used by the tray menu's "Show Mullion" item, which has no click
 /// position of its own - falls back to the primary screen's bottom-right
 /// corner if the tray icon's rect hasn't been observed yet (e.g. before
 /// the very first hover or click).
 fn show_panel_near_tray(
     window: &MainWindow,
-    tray_rect: Option<vorssaint_core::panel_position::ScreenRect>,
+    tray_rect: Option<mullion_core::panel_position::ScreenRect>,
     registry: &Rc<RefCell<ModuleRegistry>>,
-    displays_model: &slint::VecModel<DisplayRow>,
+    models: &DashboardModels,
 ) {
     let screen_size = primary_screen_size();
-    let tray_rect = tray_rect.unwrap_or(vorssaint_core::panel_position::ScreenRect {
+    let tray_rect = tray_rect.unwrap_or(mullion_core::panel_position::ScreenRect {
         x: screen_size.width - 8.0,
         y: screen_size.height - 8.0,
         width: 0.0,
         height: 0.0,
     });
-    position_and_show(window, tray_rect, registry, displays_model);
+    position_and_show(window, tray_rect, registry, models);
 }
 
 /// Left-click handler: hides the panel if it's already open, otherwise
@@ -429,10 +452,10 @@ fn show_panel_near_tray(
 /// in which case the click has already had its effect and is absorbed.
 fn toggle_panel(
     window: &MainWindow,
-    tray_rect: vorssaint_core::panel_position::ScreenRect,
+    tray_rect: mullion_core::panel_position::ScreenRect,
     last_auto_dismiss: &Cell<Option<Instant>>,
     registry: &Rc<RefCell<ModuleRegistry>>,
-    displays_model: &slint::VecModel<DisplayRow>,
+    models: &DashboardModels,
 ) {
     if window.window().is_visible() {
         let _ = window.window().hide();
@@ -441,9 +464,9 @@ fn toggle_panel(
     }
 
     let since_dismiss = last_auto_dismiss.get().map(|at| at.elapsed());
-    if !vorssaint_core::panel_position::should_reopen_after_dismiss(
+    if !mullion_core::panel_position::should_reopen_after_dismiss(
         since_dismiss,
-        vorssaint_core::panel_position::DISMISS_DEBOUNCE,
+        mullion_core::panel_position::DISMISS_DEBOUNCE,
     ) {
         // Cleared so a *second*, deliberate click within the same window
         // still opens the panel instead of being absorbed as well.
@@ -451,7 +474,7 @@ fn toggle_panel(
         return;
     }
 
-    position_and_show(window, tray_rect, registry, displays_model);
+    position_and_show(window, tray_rect, registry, models);
 }
 
 /// Whether the window the user is currently working in belongs to this
@@ -501,7 +524,7 @@ fn open_settings_window(
     registry: &Rc<RefCell<ModuleRegistry>>,
     settings: &Rc<RefCell<Settings>>,
     main_window_weak: &slint::Weak<MainWindow>,
-    displays_model: &Rc<slint::VecModel<DisplayRow>>,
+    models: &DashboardModels,
     slot: &Rc<RefCell<Option<SettingsWindow>>>,
 ) {
     let mut slot_ref = slot.borrow_mut();
@@ -515,10 +538,27 @@ fn open_settings_window(
     refresh_settings_rows(&settings_window, &registry.borrow(), &settings.borrow());
 
     {
+        let slot = slot.clone();
+        settings_window.on_toggle_autostart(move |enabled| {
+            // The Run key is the single source of truth, shared with the
+            // installer's "start at login" option - so this reads back
+            // what actually landed rather than trusting the click.
+            let error = match mullion_core::autostart::set_enabled(enabled) {
+                Ok(()) => String::new(),
+                Err(e) => e,
+            };
+            if let Some(settings_window) = slot.borrow().as_ref() {
+                settings_window.set_autostart_enabled(mullion_core::autostart::is_enabled());
+                settings_window.set_autostart_error(error.into());
+            }
+        });
+    }
+
+    {
         let registry = registry.clone();
         let settings = settings.clone();
         let main_window_weak = main_window_weak.clone();
-        let displays_model = displays_model.clone();
+        let models = models.clone();
         let slot = slot.clone();
         settings_window.on_toggle_module(move |id, enabled| {
             let mut registry = registry.borrow_mut();
@@ -527,17 +567,17 @@ fn open_settings_window(
             // start" hint shows the real state, so a failure here doesn't
             // masquerade as "your click did nothing".
             if let Err(e) = registry.set_enabled(id.as_str(), enabled) {
-                eprintln!("vorssaint-win: {e}");
+                eprintln!("mullion: {e}");
             }
             settings.borrow_mut().modules.set(id.as_str(), enabled);
             if let Err(e) = settings::save(&settings.borrow()) {
-                eprintln!("vorssaint-win: failed to save settings: {e}");
+                eprintln!("mullion: failed to save settings: {e}");
             }
             if let Some(settings_window) = slot.borrow().as_ref() {
                 refresh_settings_rows(settings_window, &registry, &settings.borrow());
             }
             if let Some(main_window) = main_window_weak.upgrade() {
-                refresh_dashboard(&main_window, &displays_model, &registry);
+                refresh_dashboard(&main_window, &models, &registry);
             }
         });
     }
@@ -551,7 +591,7 @@ fn open_settings_window(
                 .borrow_mut()
                 .set_tray_readout_enabled(key.as_str(), enabled);
             if let Err(e) = settings::save(&settings.borrow()) {
-                eprintln!("vorssaint-win: failed to save settings: {e}");
+                eprintln!("mullion: failed to save settings: {e}");
             }
             if let Some(settings_window) = slot.borrow().as_ref() {
                 refresh_settings_rows(settings_window, &registry.borrow(), &settings.borrow());
@@ -588,9 +628,7 @@ fn open_volume_mixer_window(
                 .borrow()
                 .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
             {
-                if let Err(e) = mixer.set_master_volume(level) {
-                    eprintln!("vorssaint-win: {e}");
-                }
+                mixer.set_master_volume(level);
             }
         });
     }
@@ -602,9 +640,7 @@ fn open_volume_mixer_window(
                 .borrow()
                 .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
             {
-                if let Err(e) = mixer.set_master_muted(muted) {
-                    eprintln!("vorssaint-win: {e}");
-                }
+                mixer.set_master_muted(muted);
             }
         });
     }
@@ -616,9 +652,7 @@ fn open_volume_mixer_window(
                 .borrow()
                 .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
             {
-                if let Err(e) = mixer.set_volume(pid as u32, level) {
-                    eprintln!("vorssaint-win: {e}");
-                }
+                mixer.set_volume(pid as u32, level);
             }
         });
     }
@@ -630,9 +664,7 @@ fn open_volume_mixer_window(
                 .borrow()
                 .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
             {
-                if let Err(e) = mixer.set_muted(pid as u32, muted) {
-                    eprintln!("vorssaint-win: {e}");
-                }
+                mixer.set_muted(pid as u32, muted);
             }
         });
     }
@@ -646,7 +678,7 @@ fn open_volume_mixer_window(
                 .borrow_mut()
                 .set_volume_app_hidden(process_name.as_str(), hidden);
             if let Err(e) = settings::save(&settings.borrow()) {
-                eprintln!("vorssaint-win: failed to save settings: {e}");
+                eprintln!("mullion: failed to save settings: {e}");
             }
             if let Some(mixer_window) = slot.borrow().as_ref() {
                 refresh_mixer_window(mixer_window, &registry.borrow(), &settings.borrow());
@@ -670,37 +702,32 @@ fn refresh_mixer_window(state: &MixerWindowState, registry: &ModuleRegistry, set
     if !registry.is_running("volume_mixer") {
         return;
     }
-    match mixer.snapshot() {
-        Ok(snapshot) => {
-            state.window.set_master_volume(snapshot.master_volume);
-            state.window.set_master_muted(snapshot.master_muted);
+    let snapshot = mixer.snapshot();
+    state.window.set_master_volume(snapshot.master_volume);
+    state.window.set_master_muted(snapshot.master_muted);
 
-            let mut visible = Vec::new();
-            let mut hidden = Vec::new();
-            for s in snapshot.sessions {
-                let row = AudioSessionRow {
-                    pid: s.pid as i32,
-                    process_name: s.process_name.clone().into(),
-                    display_name: s.display_name.into(),
-                    volume: s.volume,
-                    muted: s.muted,
-                };
-                if settings.is_volume_app_hidden(&s.process_name) {
-                    hidden.push(row);
-                } else {
-                    visible.push(row);
-                }
-            }
-            // Updates existing rows in place and only adds/removes rows
-            // whose pid actually appeared/disappeared - see
-            // `MixerWindowState`'s doc comment for why this matters.
-            sync_audio_sessions(&state.sessions_model, visible);
-            state
-                .window
-                .set_hidden_sessions(Rc::new(slint::VecModel::from(hidden)).into());
+    let mut visible = Vec::new();
+    let mut hidden = Vec::new();
+    for s in snapshot.sessions {
+        let row = AudioSessionRow {
+            pid: s.pid as i32,
+            process_name: s.process_name.clone().into(),
+            display_name: s.display_name.into(),
+            volume: s.volume,
+            muted: s.muted,
+        };
+        if settings.is_volume_app_hidden(&s.process_name) {
+            hidden.push(row);
+        } else {
+            visible.push(row);
         }
-        Err(e) => eprintln!("vorssaint-win: {e}"),
     }
+    // Updates existing rows in place and only adds/removes rows whose pid
+    // actually appeared/disappeared - see `MixerWindowState`'s doc comment.
+    sync_rows(&state.sessions_model, visible, |r| r.pid);
+    state
+        .window
+        .set_hidden_sessions(Rc::new(slint::VecModel::from(hidden)).into());
 }
 
 /// Shows the clipboard history panel, creating it on first use - same
@@ -730,7 +757,7 @@ fn open_clipboard_window(
                 .get_as::<clipboard::Clipboard>("clipboard")
             {
                 if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
-                    eprintln!("vorssaint-win: {e}");
+                    eprintln!("mullion: {e}");
                 }
             }
         });
@@ -774,19 +801,26 @@ fn refresh_clipboard_window(window: &ClipboardHistoryWindow, registry: &ModuleRe
     window.set_entries(Rc::new(slint::VecModel::from(rows)).into());
 }
 
-/// Reconciles `model` (by `pid`) to `new_rows` using row-level updates
-/// (`set_row_data`/`push`/`remove`) instead of a full replace. A full
-/// replace (`VecModel::set_vec` or swapping in a new model) fires a model
-/// "reset", which tears down and recreates every row's widgets - including
-/// a per-app volume box the user might be mid-typing into. Row order isn't
-/// preserved on reshuffle (new sessions are appended), which is an
-/// acceptable tradeoff for keeping existing rows' widgets alive.
-fn sync_audio_sessions(model: &slint::VecModel<AudioSessionRow>, new_rows: Vec<AudioSessionRow>) {
+/// Reconciles `model` to `new_rows` using row-level updates
+/// (`set_row_data`/`push`/`remove`) instead of a full replace, matching rows
+/// by whatever `key` returns.
+///
+/// A full replace (`VecModel::set_vec` or swapping in a new model) fires a
+/// model "reset", which tears down and recreates every row's widgets -
+/// including a per-app volume box the user might be mid-typing into, or a
+/// slider they are mid-drag on. Row order isn't preserved on reshuffle (new
+/// rows are appended), which is an acceptable tradeoff for keeping existing
+/// rows' widgets alive.
+fn sync_rows<T, K>(model: &slint::VecModel<T>, new_rows: Vec<T>, key: impl Fn(&T) -> K)
+where
+    T: Clone + PartialEq + 'static,
+    K: PartialEq,
+{
     let mut i = 0;
     while i < model.row_count() {
-        let pid = model.row_data(i).map(|r| r.pid);
-        let still_present = pid
-            .map(|pid| new_rows.iter().any(|r| r.pid == pid))
+        let still_present = model
+            .row_data(i)
+            .map(|row| new_rows.iter().any(|r| key(r) == key(&row)))
             .unwrap_or(false);
         if still_present {
             i += 1;
@@ -797,14 +831,12 @@ fn sync_audio_sessions(model: &slint::VecModel<AudioSessionRow>, new_rows: Vec<A
 
     for new_row in new_rows {
         let existing_index = (0..model.row_count())
-            .find(|&i| model.row_data(i).map(|r| r.pid) == Some(new_row.pid));
+            .find(|&i| model.row_data(i).is_some_and(|row| key(&row) == key(&new_row)));
         match existing_index {
             Some(index) => {
-                let existing = model.row_data(index).expect("index in range");
-                if existing.volume != new_row.volume
-                    || existing.muted != new_row.muted
-                    || existing.display_name != new_row.display_name
-                {
+                // Only write when something actually changed: `set_row_data`
+                // notifies the view unconditionally.
+                if model.row_data(index).as_ref() != Some(&new_row) {
                     model.set_row_data(index, new_row);
                 }
             }
@@ -814,6 +846,7 @@ fn sync_audio_sessions(model: &slint::VecModel<AudioSessionRow>, new_rows: Vec<A
 }
 
 fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, settings: &Settings) {
+    window.set_autostart_enabled(mullion_core::autostart::is_enabled());
     let rows: Vec<ModuleRow> = registry
         .names()
         .map(|name| ModuleRow {
@@ -843,7 +876,7 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
 /// caps around 128 UTF-16 characters (see `tray-icon`'s Windows backend),
 /// so this stays well under that rather than relying on silent truncation.
 fn build_tray_tooltip(stats: Option<&sys_monitor::SystemStats>, enabled: &[String]) -> String {
-    let mut lines = vec!["Vorssaint".to_string()];
+    let mut lines = vec!["Mullion".to_string()];
 
     if let Some(stats) = stats {
         for key in enabled {
@@ -893,7 +926,7 @@ const KIB: f64 = 1024.0;
 /// per-module `show_*` flags that control whether its tile is visible at
 /// all. Modules without a dashboard tile (window_snap, switcher) never
 /// appear here - they're Settings-only.
-fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<DisplayRow>, registry: &ModuleRegistry) {
+fn refresh_dashboard(window: &MainWindow, models: &DashboardModels, registry: &ModuleRegistry) {
     window.set_show_sys_monitor(registry.is_running("sys_monitor"));
     window.set_show_volume_mixer(registry.is_running("volume_mixer"));
     window.set_show_clipboard(registry.is_running("clipboard"));
@@ -1019,24 +1052,23 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
 
     if registry.is_running("volume_mixer") {
         if let Some(mixer) = registry.get_as::<volume_mixer::VolumeMixer>("volume_mixer") {
-            match mixer.snapshot() {
-                Ok(snapshot) => {
-                    window.set_master_volume(snapshot.master_volume);
-                    window.set_master_muted(snapshot.master_muted);
-                    let rows: Vec<VolumeSessionRow> = snapshot
-                        .sessions
-                        .into_iter()
-                        .map(|s| VolumeSessionRow {
-                            pid: s.pid as i32,
-                            display_name: s.display_name.into(),
-                            volume: s.volume,
-                            muted: s.muted,
-                        })
-                        .collect();
-                    window.set_volume_sessions(Rc::new(slint::VecModel::from(rows)).into());
-                }
-                Err(e) => eprintln!("vorssaint-win: {e}"),
-            }
+            let snapshot = mixer.snapshot();
+            window.set_master_volume(snapshot.master_volume);
+            window.set_master_muted(snapshot.master_muted);
+            let rows: Vec<VolumeSessionRow> = snapshot
+                .sessions
+                .into_iter()
+                .map(|s| VolumeSessionRow {
+                    pid: s.pid as i32,
+                    display_name: s.display_name.into(),
+                    volume: s.volume,
+                    muted: s.muted,
+                })
+                .collect();
+            // In place, not a full replace - this tile refreshes twice a
+            // second, and a replace would tear down and rebuild every row's
+            // widgets underneath a slider the user is dragging.
+            sync_rows(&models.volume_sessions, rows, |r| r.pid);
         }
     }
 
@@ -1097,9 +1129,9 @@ fn refresh_dashboard(window: &MainWindow, displays_model: &slint::VecModel<Displ
                 })
                 .collect();
             // Updates existing rows in place rather than replacing the
-            // whole model - same reasoning as `sync_audio_sessions`, so a
-            // slider drag doesn't get interrupted by the next poll tick.
-            sync_display_rows(displays_model, rows);
+            // whole model - see `sync_rows`, so a slider drag doesn't get
+            // interrupted by the next poll tick.
+            sync_rows(&models.displays, rows, |r| r.id);
         }
     }
 }
@@ -1124,41 +1156,6 @@ fn apply_display_value(registry: &Rc<RefCell<ModuleRegistry>>, id: usize, fracti
         display.set_brightness(id, raw);
     } else {
         display.set_contrast(id, raw);
-    }
-}
-
-/// Reconciles `model` (by `id`) to `new_rows` using row-level updates
-/// instead of a full replace - see `sync_audio_sessions`'s doc comment for
-/// why a full replace is the thing being avoided here.
-fn sync_display_rows(model: &slint::VecModel<DisplayRow>, new_rows: Vec<DisplayRow>) {
-    let mut i = 0;
-    while i < model.row_count() {
-        let id = model.row_data(i).map(|r| r.id);
-        let still_present = id.map(|id| new_rows.iter().any(|r| r.id == id)).unwrap_or(false);
-        if still_present {
-            i += 1;
-        } else {
-            model.remove(i);
-        }
-    }
-
-    for new_row in new_rows {
-        let existing_index =
-            (0..model.row_count()).find(|&i| model.row_data(i).map(|r| r.id) == Some(new_row.id));
-        match existing_index {
-            Some(index) => {
-                let existing = model.row_data(index).expect("index in range");
-                if existing.name != new_row.name
-                    || existing.brightness_available != new_row.brightness_available
-                    || existing.brightness_fraction != new_row.brightness_fraction
-                    || existing.contrast_available != new_row.contrast_available
-                    || existing.contrast_fraction != new_row.contrast_fraction
-                {
-                    model.set_row_data(index, new_row);
-                }
-            }
-            None => model.push(new_row),
-        }
     }
 }
 

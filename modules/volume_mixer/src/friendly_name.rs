@@ -105,3 +105,25 @@ unsafe fn string_value(buffer: &[u8], lang: u16, codepage: u16, key: &str) -> Op
     let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
     Some(String::from_utf16_lossy(&text[..end]))
 }
+
+/// Memoises `friendly_app_name` by executable path. Reading a version
+/// resource means opening and parsing the exe off disk, which is far too
+/// expensive to repeat for every audio session on every poll tick - and the
+/// answer never changes for a given path while the app is running. A
+/// negative result is cached too (as `None`), so binaries without version
+/// info aren't re-read every tick either.
+#[derive(Default)]
+pub struct FriendlyNameCache {
+    entries: std::collections::HashMap<String, Option<String>>,
+}
+
+impl FriendlyNameCache {
+    pub fn get(&mut self, path: &str) -> Option<String> {
+        if let Some(cached) = self.entries.get(path) {
+            return cached.clone();
+        }
+        let resolved = friendly_app_name(path);
+        self.entries.insert(path.to_string(), resolved.clone());
+        resolved
+    }
+}

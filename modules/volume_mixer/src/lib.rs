@@ -1,85 +1,88 @@
+mod commands;
 mod model;
 
 #[cfg(windows)]
 mod com;
 #[cfg(windows)]
 mod friendly_name;
+#[cfg(windows)]
+mod poller;
 
+pub use commands::{Command, Target};
 pub use model::{AudioSession, MixerSnapshot};
 
-use vorssaint_module_api::{Module, ModuleError};
+use std::sync::{Arc, Mutex};
+use mullion_module_api::{Module, ModuleError};
 
-#[derive(Default)]
+/// Per-app and master volume control.
+///
+/// Every read here is a mutex read of a cached snapshot and every write is a
+/// non-blocking post to the module's worker thread - no COM ever runs on the
+/// caller's thread. See `poller` for why that matters.
 pub struct VolumeMixer {
+    state: Arc<Mutex<MixerSnapshot>>,
+    #[cfg(windows)]
+    poller: Option<poller::PollerHandle>,
+    #[cfg(not(windows))]
     running: bool,
 }
 
+impl Default for VolumeMixer {
+    fn default() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(MixerSnapshot::default())),
+            #[cfg(windows)]
+            poller: None,
+            #[cfg(not(windows))]
+            running: false,
+        }
+    }
+}
+
 impl VolumeMixer {
-    /// Current playback sessions (one per app producing sound), for a future
-    /// mixer panel UI. Queries Core Audio fresh each call — cheap enough for
-    /// human-interaction timescales and avoids caching COM interfaces across
-    /// calls.
-    #[cfg(windows)]
-    pub fn list_sessions(&self) -> Result<Vec<AudioSession>, ModuleError> {
-        com::list_sessions()
+    /// Master volume plus every active session, as of the worker's last
+    /// poll. A cheap clone of cached state, safe to call from the UI thread
+    /// on every frame - not a live Core Audio query.
+    pub fn snapshot(&self) -> MixerSnapshot {
+        self.state.lock().unwrap().clone()
     }
 
-    #[cfg(not(windows))]
-    pub fn list_sessions(&self) -> Result<Vec<AudioSession>, ModuleError> {
-        Err(ModuleError("volume_mixer is Windows-only".to_string()))
+    /// Current playback sessions, one per app producing sound.
+    pub fn list_sessions(&self) -> Vec<AudioSession> {
+        self.state.lock().unwrap().sessions.clone()
     }
 
-    #[cfg(windows)]
-    pub fn set_volume(&self, pid: u32, level: f32) -> Result<(), ModuleError> {
-        com::set_volume(pid, level)
+    pub fn set_volume(&self, pid: u32, level: f32) {
+        self.send(Command::SetVolume(
+            Target::Session(pid),
+            model::clamp_volume(level),
+        ));
     }
 
-    #[cfg(not(windows))]
-    pub fn set_volume(&self, _pid: u32, _level: f32) -> Result<(), ModuleError> {
-        Err(ModuleError("volume_mixer is Windows-only".to_string()))
+    pub fn set_muted(&self, pid: u32, muted: bool) {
+        self.send(Command::SetMuted(Target::Session(pid), muted));
     }
 
-    #[cfg(windows)]
-    pub fn set_muted(&self, pid: u32, muted: bool) -> Result<(), ModuleError> {
-        com::set_muted(pid, muted)
+    pub fn set_master_volume(&self, level: f32) {
+        self.send(Command::SetVolume(
+            Target::Master,
+            model::clamp_volume(level),
+        ));
     }
 
-    #[cfg(not(windows))]
-    pub fn set_muted(&self, _pid: u32, _muted: bool) -> Result<(), ModuleError> {
-        Err(ModuleError("volume_mixer is Windows-only".to_string()))
-    }
-
-    /// Master volume plus every session in one call, for the mixer panel's
-    /// poll loop - see `MixerSnapshot`.
-    #[cfg(windows)]
-    pub fn snapshot(&self) -> Result<MixerSnapshot, ModuleError> {
-        com::snapshot()
-    }
-
-    #[cfg(not(windows))]
-    pub fn snapshot(&self) -> Result<MixerSnapshot, ModuleError> {
-        Err(ModuleError("volume_mixer is Windows-only".to_string()))
+    pub fn set_master_muted(&self, muted: bool) {
+        self.send(Command::SetMuted(Target::Master, muted));
     }
 
     #[cfg(windows)]
-    pub fn set_master_volume(&self, level: f32) -> Result<(), ModuleError> {
-        com::set_master_volume(level)
+    fn send(&self, command: Command) {
+        if let Some(poller) = &self.poller {
+            poller.send(command);
+        }
     }
 
     #[cfg(not(windows))]
-    pub fn set_master_volume(&self, _level: f32) -> Result<(), ModuleError> {
-        Err(ModuleError("volume_mixer is Windows-only".to_string()))
-    }
-
-    #[cfg(windows)]
-    pub fn set_master_muted(&self, muted: bool) -> Result<(), ModuleError> {
-        com::set_master_muted(muted)
-    }
-
-    #[cfg(not(windows))]
-    pub fn set_master_muted(&self, _muted: bool) -> Result<(), ModuleError> {
-        Err(ModuleError("volume_mixer is Windows-only".to_string()))
-    }
+    fn send(&self, _command: Command) {}
 }
 
 impl Module for VolumeMixer {
@@ -91,31 +94,51 @@ impl Module for VolumeMixer {
         "volume_mixer"
     }
 
+    #[cfg(windows)]
     fn init(&mut self) -> Result<(), ModuleError> {
-        // No persistent hook needed: sessions are queried on demand (see
-        // list_sessions), so there's nothing to start beyond marking the
-        // module available.
-        #[cfg(all(windows, debug_assertions))]
-        match self.list_sessions() {
-            Ok(sessions) => {
-                eprintln!("volume_mixer: {} active session(s)", sessions.len());
-                for s in &sessions {
-                    eprintln!(
-                        "  - {} [{}] (pid {}), volume {:.2}, muted {}",
-                        s.display_name, s.process_name, s.pid, s.volume, s.muted
-                    );
-                }
-            }
-            Err(e) => eprintln!("volume_mixer: failed to query sessions at startup: {e}"),
+        if self.poller.is_some() {
+            return Ok(());
         }
+        self.poller = Some(poller::spawn(self.state.clone())?);
+        #[cfg(debug_assertions)]
+        {
+            let sessions = self.list_sessions();
+            eprintln!("volume_mixer: {} active session(s)", sessions.len());
+            for s in &sessions {
+                eprintln!(
+                    "  - {} [{}] (pid {}), volume {:.2}, muted {}",
+                    s.display_name, s.process_name, s.pid, s.volume, s.muted
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn init(&mut self) -> Result<(), ModuleError> {
         self.running = true;
         Ok(())
     }
 
+    #[cfg(windows)]
+    fn shutdown(&mut self) {
+        if let Some(poller) = self.poller.take() {
+            poller.stop();
+        }
+        *self.state.lock().unwrap() = MixerSnapshot::default();
+    }
+
+    #[cfg(not(windows))]
     fn shutdown(&mut self) {
         self.running = false;
     }
 
+    #[cfg(windows)]
+    fn is_running(&self) -> bool {
+        self.poller.is_some()
+    }
+
+    #[cfg(not(windows))]
     fn is_running(&self) -> bool {
         self.running
     }

@@ -1,6 +1,6 @@
 /// Master (system-wide) volume plus every active per-app session, fetched
 /// together so the mixer panel's poll only needs one COM round-trip.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MixerSnapshot {
     pub master_volume: f32,
     pub master_muted: bool,
