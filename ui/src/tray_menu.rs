@@ -10,18 +10,21 @@ pub struct TrayMenu {
     pub quit_id: String,
 }
 
-fn placeholder_icon() -> Icon {
-    const SIZE: u32 = 32;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for _ in 0..(SIZE * SIZE) {
-        rgba.extend_from_slice(&[0x2e, 0x7d, 0x32, 0xff]);
-    }
-    Icon::from_rgba(rgba, SIZE, SIZE).expect("valid placeholder icon buffer")
+/// The app mark, as raw 32x32 RGBA produced by `assets/generate_icon.py`.
+/// Raw pixels rather than the .ico so the tray needs no PNG decoder at
+/// startup; the .ico is embedded separately by `build.rs` for Explorer, the
+/// taskbar and the installer.
+const ICON_SIZE: u32 = 32;
+const ICON_RGBA: &[u8] = include_bytes!("../../assets/mullion-32.rgba");
+
+fn app_icon() -> Icon {
+    Icon::from_rgba(ICON_RGBA.to_vec(), ICON_SIZE, ICON_SIZE)
+        .expect("generated icon is always 32x32 RGBA")
 }
 
 pub fn build() -> TrayMenu {
     let menu = Menu::new();
-    let show_item = MenuItem::new("Show Vorssaint", true, None);
+    let show_item = MenuItem::new("Show Mullion", true, None);
     let settings_item = MenuItem::new("Settings...", true, None);
     let quit_item = MenuItem::new("Quit", true, None);
     menu.append(&show_item).expect("failed to append tray menu item");
@@ -35,8 +38,8 @@ pub fn build() -> TrayMenu {
 
     let tray_icon = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("Vorssaint")
-        .with_icon(placeholder_icon())
+        .with_tooltip("Mullion")
+        .with_icon(app_icon())
         .build()
         .expect("failed to create tray icon");
 
