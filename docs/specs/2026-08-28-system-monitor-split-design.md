@@ -7,7 +7,7 @@ CPU/RAM/GPU/Net/Disk text lines, no history) with three tabs — **SYS**,
 **NET**, **DSK** — each showing sparkline history and richer per-metric
 detail, closer to how the real Vorssaint macOS app splits these concerns.
 This is the second sub-project of the panel-shell rebuild (see
-`docs/superpowers/specs/2026-08-28-panel-shell-design.md`), which
+`docs/specs/2026-08-28-panel-shell-design.md`), which
 explicitly deferred this split as its own follow-up.
 
 ## Background: what's measured today vs. what's new

@@ -81,7 +81,7 @@ No existing Windows GUI tool does this well: Task Manager only shows an aggregat
 - **Disk:** `df -h /` inside each distro for used/free; VHDX file size on the Windows side via filesystem metadata if useful.
 - **Opt-in behavior:** this module must default to **disabled** in `config.toml` and not spawn any WSL shell calls, threads, or polling until a user explicitly enables it from the module list — unlike core modules (volume, clipboard, window snap) which are reasonable defaults-on, this one is niche and has real per-poll overhead, so it should never run silently in the background for someone who didn't ask for it.
 
-## Notes for Claude Code
+## Implementation notes
 
 - Target Windows 10 1903+ / Windows 11 (needed for `Windows.Graphics.Capture` and modern DWM APIs).
 - Use `windows-rs` typed bindings, not raw FFI, wherever a binding exists — far fewer unsafe blocks to audit.
@@ -106,4 +106,4 @@ cp target/x86_64-pc-windows-gnu/debug/mullion.exe \
 
 then launch from there. This survives the WSL VM going idle.
 
-**Don't background-launch it (`&`, `nohup`, or the agent's `run_in_background`) for testing.** A prior bug in the shared `hotkeys` worker thread meant `RegisterHotKey`/`PostThreadMessageW` could race the thread's message-queue creation and hang forever if the register call landed too early (now fixed — the worker forces queue creation with a `PeekMessageW` priming call before announcing it's ready) — background-launching happened to make that race far more likely to lose, hanging the whole app before it ever reached tray/window creation. It's fixed now, but a synchronous foreground launch (`timeout 180 ./mullion.exe > log 2>&1`, blocking the shell for the duration) remains the more reliable way to smoke-test a build, since it gives the process's early startup path a normal scheduling window.
+**Don't background-launch it (`&`, `nohup`, or any detached runner) for testing.** A prior bug in the shared `hotkeys` worker thread meant `RegisterHotKey`/`PostThreadMessageW` could race the thread's message-queue creation and hang forever if the register call landed too early (now fixed — the worker forces queue creation with a `PeekMessageW` priming call before announcing it's ready) — background-launching happened to make that race far more likely to lose, hanging the whole app before it ever reached tray/window creation. It's fixed now, but a synchronous foreground launch (`timeout 180 ./mullion.exe > log 2>&1`, blocking the shell for the duration) remains the more reliable way to smoke-test a build, since it gives the process's early startup path a normal scheduling window.
