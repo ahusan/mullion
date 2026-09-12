@@ -138,8 +138,10 @@ mod win32 {
         // The stored value is UTF-16 and includes its NUL terminator, which
         // must not survive into the comparison against our own path.
         let words: Vec<u16> = buffer
-            .chunks_exact(2)
-            .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_ne_bytes(pair))
             .collect();
         let end = words.iter().position(|&c| c == 0).unwrap_or(words.len());
         Some(String::from_utf16_lossy(&words[..end]))

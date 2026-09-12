@@ -72,7 +72,12 @@ unsafe fn translations(buffer: &[u8]) -> Vec<(u16, u16)> {
     // This block is a flat array of (WORD language, WORD codepage) pairs;
     // `len` here is genuinely in bytes (unlike the string case below).
     let words = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), (len / 2) as usize) };
-    words.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect()
+    words
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[lang, codepage]| (lang, codepage))
+        .collect()
 }
 
 unsafe fn string_value(buffer: &[u8], lang: u16, codepage: u16, key: &str) -> Option<String> {

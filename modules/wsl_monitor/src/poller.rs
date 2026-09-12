@@ -135,8 +135,10 @@ fn decode_wsl_output(bytes: &[u8]) -> String {
     let without_bom = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
     if without_bom.len().is_multiple_of(2) && looks_like_utf16le(without_bom) {
         let units: Vec<u16> = without_bom
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
             .collect();
         String::from_utf16_lossy(&units)
     } else {
@@ -147,7 +149,7 @@ fn decode_wsl_output(bytes: &[u8]) -> String {
 /// Heuristic: real UTF-16LE ASCII text has a `\0` in every odd byte
 /// position. Guards against misdetecting genuinely UTF-8 output as UTF-16.
 fn looks_like_utf16le(bytes: &[u8]) -> bool {
-    !bytes.is_empty() && bytes.chunks_exact(2).take(16).all(|c| c[1] == 0)
+    !bytes.is_empty() && bytes.as_chunks::<2>().0.iter().take(16).all(|c| c[1] == 0)
 }
 
 #[cfg(test)]
