@@ -1,6 +1,6 @@
 use crate::zones::{Rect, SnapZone};
-use vorssaint_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
-use vorssaint_module_api::ModuleError;
+use mullion_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
+use mullion_module_api::ModuleError;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,

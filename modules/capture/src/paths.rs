@@ -5,14 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// `<base_dir>/vorssaint-capture-<unix-seconds>.png`. Takes an explicit
+/// `<base_dir>/mullion-capture-<unix-seconds>.png`. Takes an explicit
 /// timestamp (rather than reading the clock itself) so it's testable.
 pub fn capture_file_path(base_dir: &Path, timestamp: SystemTime) -> PathBuf {
     let seconds = timestamp
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    base_dir.join(format!("vorssaint-capture-{seconds}.png"))
+    base_dir.join(format!("mullion-capture-{seconds}.png"))
 }
 
 #[cfg(test)]
@@ -28,7 +28,7 @@ mod tests {
         );
         assert_eq!(
             path,
-            Path::new("/captures/vorssaint-capture-1700000000.png")
+            Path::new("/captures/mullion-capture-1700000000.png")
         );
     }
 

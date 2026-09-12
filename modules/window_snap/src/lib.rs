@@ -3,10 +3,10 @@ mod zones;
 #[cfg(windows)]
 mod win32;
 
-use vorssaint_module_api::{Module, ModuleError};
+use mullion_module_api::{Module, ModuleError};
 
 #[cfg(windows)]
-use vorssaint_hotkeys::{HotkeyHandle, HotkeyManager};
+use mullion_hotkeys::{HotkeyHandle, HotkeyManager};
 
 #[derive(Default)]
 pub struct WindowSnap {

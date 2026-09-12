@@ -23,7 +23,7 @@ impl ModuleRegistry {
             if toggles.get(module.name()) {
                 if let Err(e) = module.init() {
                     eprintln!(
-                        "vorssaint-win: failed to start module '{}': {e}",
+                        "mullion: failed to start module '{}': {e}",
                         module.name()
                     );
                 }

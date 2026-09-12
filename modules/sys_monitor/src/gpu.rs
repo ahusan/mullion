@@ -11,6 +11,7 @@ pub struct GpuSource {
 }
 
 impl GpuSource {
+    #[cfg_attr(not(debug_assertions), allow(unused_variables))]
     pub fn open() -> Option<Self> {
         match Nvml::init() {
             Ok(nvml) => Some(Self { nvml }),

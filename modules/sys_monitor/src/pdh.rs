@@ -1,4 +1,4 @@
-use vorssaint_module_api::ModuleError;
+use mullion_module_api::ModuleError;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::System::Performance::{
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhExpandWildCardPathW,

@@ -5,4 +5,4 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-vorssaint-module-api = { path = "../../module-api" }
+mullion-module-api = { path = "../../module-api" }

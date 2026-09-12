@@ -4,10 +4,10 @@ mod mru;
 #[cfg(windows)]
 mod win32;
 
-use vorssaint_module_api::{Module, ModuleError};
+use mullion_module_api::{Module, ModuleError};
 
 #[cfg(windows)]
-use vorssaint_hotkeys::HotkeyManager;
+use mullion_hotkeys::HotkeyManager;
 
 #[derive(Default)]
 pub struct Switcher {

@@ -6,7 +6,7 @@ mod win32;
 pub use model::{MonitorInfo, Range};
 
 use std::sync::{Arc, Mutex};
-use vorssaint_module_api::{Module, ModuleError};
+use mullion_module_api::{Module, ModuleError};
 
 pub struct DisplayControl {
     stats: Arc<Mutex<Vec<MonitorInfo>>>,

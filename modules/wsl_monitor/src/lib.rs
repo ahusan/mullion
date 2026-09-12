@@ -9,7 +9,7 @@ pub use stats::{parse_wsl_list, DistroInfo};
 
 #[cfg(windows)]
 use std::sync::{Arc, Mutex};
-use vorssaint_module_api::{Module, ModuleError};
+use mullion_module_api::{Module, ModuleError};
 
 pub struct WslMonitor {
     #[cfg(windows)]
@@ -53,7 +53,7 @@ impl Module for WslMonitor {
     }
 
     /// Opt-in only - defaults to disabled in `config.toml` (see
-    /// `vorssaint_core::settings`). This must only ever be called after the
+    /// `mullion_core::settings`). This must only ever be called after the
     /// user explicitly enables the module; it never polls on its own.
     #[cfg(windows)]
     fn init(&mut self) -> Result<(), ModuleError> {

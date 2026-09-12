@@ -12,7 +12,7 @@ use std::time::Duration;
 /// overhead (one `wsl.exe` process per running distro every cycle) - so
 /// this stays on the slower end of the plan's suggested 2-5s range.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
-const SPLIT_MARKER: &str = "---VORSSAINT-SPLIT---";
+const SPLIT_MARKER: &str = "---MULLION-SPLIT---";
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DistroStats {

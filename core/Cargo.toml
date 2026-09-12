@@ -1,22 +1,26 @@
 [package]
-name = "vorssaint-core"
+name = "mullion-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "vorssaint_core"
+name = "mullion_core"
 path = "src/lib.rs"
 
 [[bin]]
-name = "vorssaint-win"
+name = "mullion"
 path = "src/main.rs"
 
 [build-dependencies]
 slint-build = "1.17.1"
+# Not gated on cfg(windows): build-dependencies resolve against the host, and
+# the usual build here cross-compiles to Windows from Linux. build.rs checks
+# CARGO_CFG_TARGET_OS instead.
+winresource = "0.1.31"
 
 [dependencies]
-vorssaint-module-api = { path = "../module-api" }
+mullion-module-api = { path = "../module-api" }
 volume_mixer = { path = "../modules/volume_mixer" }
 sys_monitor = { path = "../modules/sys_monitor" }
 window_snap = { path = "../modules/window_snap" }
@@ -36,5 +40,5 @@ toml = "1.1.4"
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.24.2"
 slint = { version = "1.17.1", features = ["raw-window-handle-06"] }
-windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading"] }
+windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading", "Win32_System_Registry", "Win32_Security"] }
 raw-window-handle = "0.6"

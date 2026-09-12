@@ -116,13 +116,17 @@ impl ModuleToggles {
     }
 }
 
-/// `%APPDATA%\vorssaint-win\config.toml` on Windows. Falls back to
+/// The directory name used before the app was renamed to Mullion. Read once
+/// at startup so an existing install keeps its settings - see `load`.
+const LEGACY_DIR: &str = "vorssaint-win";
+
+/// `%APPDATA%\mullion\config.toml` on Windows. Falls back to
 /// `$XDG_CONFIG_HOME` / `~/.config` off-Windows purely so the settings layer is
 /// exercisable from a non-Windows dev shell (e.g. `cargo test` under WSL).
 pub fn config_path() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
         return PathBuf::from(appdata)
-            .join("vorssaint-win")
+            .join("mullion")
             .join("config.toml");
     }
 
@@ -131,15 +135,38 @@ pub fn config_path() -> PathBuf {
         .unwrap_or_else(|_| {
             PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string())).join(".config")
         });
-    base.join("vorssaint-win").join("config.toml")
+    base.join("mullion").join("config.toml")
+}
+
+/// Where this app's config lived before the rename. `None` once nothing is
+/// there, so the migration below is a one-time event.
+fn legacy_config_path() -> Option<PathBuf> {
+    let path = config_path().parent()?.parent()?.join(LEGACY_DIR).join("config.toml");
+    path.exists().then_some(path)
 }
 
 pub fn load() -> Settings {
     let path = config_path();
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|contents| toml::from_str(&contents).ok())
-        .unwrap_or_default()
+    if let Ok(contents) = std::fs::read_to_string(&path) {
+        return toml::from_str(&contents).unwrap_or_default();
+    }
+
+    // Nothing at the current path. Adopt a pre-rename config if one is
+    // there, so upgrading doesn't silently reset every module toggle and
+    // hidden-app choice. The old file is left in place rather than moved:
+    // if the user downgrades, it still works, and a stale copy costs
+    // nothing once the new path exists.
+    if let Some(legacy) = legacy_config_path() {
+        if let Ok(contents) = std::fs::read_to_string(&legacy) {
+            let settings: Settings = toml::from_str(&contents).unwrap_or_default();
+            if let Err(e) = save(&settings) {
+                eprintln!("mullion: could not migrate settings from {}: {e}", legacy.display());
+            }
+            return settings;
+        }
+    }
+
+    Settings::default()
 }
 
 pub fn save(settings: &Settings) -> std::io::Result<()> {

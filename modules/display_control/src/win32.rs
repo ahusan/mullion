@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use vorssaint_module_api::ModuleError;
+use mullion_module_api::ModuleError;
 use windows::core::BOOL;
 use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetMonitorContrast,
@@ -166,6 +166,7 @@ fn run(
 
 type VcpSet = unsafe fn(HANDLE, u32) -> i32;
 
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
 fn apply(physical: &[PHYSICAL_MONITOR], id: usize, value: u32, set: VcpSet, name: &str) {
     let Some(monitor) = physical.get(id) else {
         return;
@@ -224,6 +225,7 @@ fn query_range(handle: HANDLE, query: VcpQuery) -> Option<Range> {
     Some(Range { min, current, max })
 }
 
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
 fn enumerate_physical_monitors() -> Result<Vec<PHYSICAL_MONITOR>, ModuleError> {
     let hmonitors = enumerate_hmonitors()?;
     let mut physical = Vec::new();

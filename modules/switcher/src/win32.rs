@@ -3,8 +3,8 @@ use crate::mru::MruList;
 use std::cell::RefCell;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use vorssaint_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
-use vorssaint_module_api::ModuleError;
+use mullion_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
+use mullion_module_api::ModuleError;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -138,7 +138,7 @@ unsafe fn run(switch_rx: mpsc::Receiver<()>, ready_tx: mpsc::Sender<Result<u32, 
     let mut priming_msg = MSG::default();
     let _ = PeekMessageW(&mut priming_msg, None, 0, 0, PM_NOREMOVE);
 
-    let class_name: Vec<u16> = "VorssaintSwitcherOverlay\0".encode_utf16().collect();
+    let class_name: Vec<u16> = "MullionSwitcherOverlay\0".encode_utf16().collect();
     let hinstance = match GetModuleHandleW(PCWSTR::null()) {
         Ok(module) => module.into(),
         Err(e) => {
@@ -361,6 +361,7 @@ unsafe extern "system" fn overlay_wndproc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
 unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
     _event: u32,

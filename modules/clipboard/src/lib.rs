@@ -6,7 +6,7 @@ mod win32;
 pub use history::{display_text, preview, ClipboardHistory};
 
 use std::sync::{Arc, Mutex};
-use vorssaint_module_api::{Module, ModuleError};
+use mullion_module_api::{Module, ModuleError};
 
 const HISTORY_CAPACITY: usize = 50;
 

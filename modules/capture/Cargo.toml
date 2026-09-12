@@ -5,8 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-vorssaint-module-api = { path = "../../module-api" }
-vorssaint-hotkeys = { path = "../../hotkeys" }
+mullion-module-api = { path = "../../module-api" }
+mullion-hotkeys = { path = "../../hotkeys" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target."cfg(windows)".dependencies]

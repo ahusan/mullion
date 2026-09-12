@@ -13,7 +13,7 @@ pub use stats::{DiskStats, GpuStats, NetworkStats, SystemStats};
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use vorssaint_module_api::{Module, ModuleError};
+use mullion_module_api::{Module, ModuleError};
 
 /// Everything the poller thread updates each tick, behind one lock so a
 /// reader always sees `current`/`history`/`totals` from the same tick

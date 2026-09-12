@@ -3,12 +3,12 @@ mod paths;
 #[cfg(windows)]
 mod win32;
 
-use vorssaint_module_api::{Module, ModuleError};
+use mullion_module_api::{Module, ModuleError};
 
 #[cfg(windows)]
 use std::path::PathBuf;
 #[cfg(windows)]
-use vorssaint_hotkeys::HotkeyManager;
+use mullion_hotkeys::HotkeyManager;
 
 #[derive(Default)]
 pub struct Capture {
@@ -24,7 +24,7 @@ fn default_output_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."))
         .join("Pictures")
-        .join("Vorssaint Captures")
+        .join("Mullion Captures")
 }
 
 impl Capture {

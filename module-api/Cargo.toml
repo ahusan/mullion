@@ -1,11 +1,11 @@
 [package]
-name = "vorssaint-module-api"
+name = "mullion-module-api"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "vorssaint_module_api"
+name = "mullion_module_api"
 path = "src/lib.rs"
 
 [dependencies]

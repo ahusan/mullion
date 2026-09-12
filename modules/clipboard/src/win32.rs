@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 
-use vorssaint_module_api::ModuleError;
+use mullion_module_api::ModuleError;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// Custom message telling the listener's own message loop to unwind and let
 /// the thread exit, posted from `shutdown()` on a different thread.
-const WM_VORSSAINT_SHUTDOWN: u32 = WM_APP + 1;
+const WM_MULLION_SHUTDOWN: u32 = WM_APP + 1;
 
 thread_local! {
     static HISTORY: RefCell<Option<Arc<Mutex<ClipboardHistory>>>> = const { RefCell::new(None) };
@@ -36,7 +36,7 @@ pub struct ListenerHandle {
 impl ListenerHandle {
     pub fn stop(mut self) {
         unsafe {
-            let _ = PostThreadMessageW(self.thread_id, WM_VORSSAINT_SHUTDOWN, WPARAM(0), LPARAM(0));
+            let _ = PostThreadMessageW(self.thread_id, WM_MULLION_SHUTDOWN, WPARAM(0), LPARAM(0));
         }
         if let Some(join) = self.join.take() {
             let _ = join.join();
@@ -65,7 +65,7 @@ pub fn spawn(history: Arc<Mutex<ClipboardHistory>>) -> Result<ListenerHandle, Mo
 unsafe fn run(history: Arc<Mutex<ClipboardHistory>>, ready_tx: mpsc::Sender<Result<u32, String>>) {
     HISTORY.with(|cell| *cell.borrow_mut() = Some(history));
 
-    let class_name: Vec<u16> = "VorssaintClipboardListener\0".encode_utf16().collect();
+    let class_name: Vec<u16> = "MullionClipboardListener\0".encode_utf16().collect();
 
     let hinstance = match GetModuleHandleW(PCWSTR::null()) {
         Ok(module) => module.into(),
@@ -115,7 +115,7 @@ unsafe fn run(history: Arc<Mutex<ClipboardHistory>>, ready_tx: mpsc::Sender<Resu
     let mut msg = MSG::default();
     loop {
         let has_message = GetMessageW(&mut msg, None, 0, 0);
-        if !has_message.as_bool() || msg.message == WM_VORSSAINT_SHUTDOWN {
+        if !has_message.as_bool() || msg.message == WM_MULLION_SHUTDOWN {
             break;
         }
         let _ = TranslateMessage(&msg);

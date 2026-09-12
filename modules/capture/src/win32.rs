@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
-use vorssaint_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
-use vorssaint_module_api::ModuleError;
+use mullion_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
+use mullion_module_api::ModuleError;
 
 use windows::core::Interface;
 use windows::Foundation::TypedEventHandler;

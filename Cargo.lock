@@ -775,8 +775,8 @@ name = "capture"
 version = "0.1.0"
 dependencies = [
  "image",
- "vorssaint-hotkeys",
- "vorssaint-module-api",
+ "mullion-hotkeys",
+ "mullion-module-api",
  "windows",
 ]
 
@@ -860,7 +860,7 @@ dependencies = [
 name = "clipboard"
 version = "0.1.0"
 dependencies = [
- "vorssaint-module-api",
+ "mullion-module-api",
  "windows",
 ]
 
@@ -1192,7 +1192,7 @@ dependencies = [
 name = "display_control"
 version = "0.1.0"
 dependencies = [
- "vorssaint-module-api",
+ "mullion-module-api",
  "windows",
 ]
 
@@ -3233,6 +3233,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "mullion-core"
+version = "0.1.0"
+dependencies = [
+ "capture",
+ "clipboard",
+ "display_control",
+ "mullion-module-api",
+ "raw-window-handle",
+ "serde",
+ "slint",
+ "slint-build",
+ "switcher",
+ "sys_monitor",
+ "toml 1.1.4+spec-1.1.0",
+ "tray-icon",
+ "volume_mixer",
+ "window_snap",
+ "windows",
+ "winresource",
+ "wsl_monitor",
+]
+
+[[package]]
+name = "mullion-hotkeys"
+version = "0.1.0"
+dependencies = [
+ "mullion-module-api",
+ "windows",
+]
+
+[[package]]
+name = "mullion-module-api"
+version = "0.1.0"
+
+[[package]]
 name = "natord"
 version = "1.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5162,8 +5197,8 @@ dependencies = [
 name = "switcher"
 version = "0.1.0"
 dependencies = [
- "vorssaint-hotkeys",
- "vorssaint-module-api",
+ "mullion-hotkeys",
+ "mullion-module-api",
  "windows",
 ]
 
@@ -5226,8 +5261,8 @@ dependencies = [
 name = "sys_monitor"
 version = "0.1.0"
 dependencies = [
+ "mullion-module-api",
  "nvml-wrapper",
- "vorssaint-module-api",
  "windows",
 ]
 
@@ -5799,43 +5834,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "volume_mixer"
 version = "0.1.0"
 dependencies = [
- "vorssaint-module-api",
+ "mullion-module-api",
  "windows",
 ]
-
-[[package]]
-name = "vorssaint-core"
-version = "0.1.0"
-dependencies = [
- "capture",
- "clipboard",
- "display_control",
- "raw-window-handle",
- "serde",
- "slint",
- "slint-build",
- "switcher",
- "sys_monitor",
- "toml 1.1.4+spec-1.1.0",
- "tray-icon",
- "volume_mixer",
- "vorssaint-module-api",
- "window_snap",
- "windows",
- "wsl_monitor",
-]
-
-[[package]]
-name = "vorssaint-hotkeys"
-version = "0.1.0"
-dependencies = [
- "vorssaint-module-api",
- "windows",
-]
-
-[[package]]
-name = "vorssaint-module-api"
-version = "0.1.0"
 
 [[package]]
 name = "vtable"
@@ -6152,8 +6153,8 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 name = "window_snap"
 version = "0.1.0"
 dependencies = [
- "vorssaint-hotkeys",
- "vorssaint-module-api",
+ "mullion-hotkeys",
+ "mullion-module-api",
  "windows",
 ]
 
@@ -6495,6 +6496,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "winresource"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0986a8b1d586b7d3e4fe3d9ea39fb451ae22869dcea4aa109d287a374d866087"
+dependencies = [
+ "toml 1.1.4+spec-1.1.0",
+ "version_check",
+]
+
+[[package]]
 name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6535,7 +6546,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 name = "wsl_monitor"
 version = "0.1.0"
 dependencies = [
- "vorssaint-module-api",
+ "mullion-module-api",
 ]
 
 [[package]]

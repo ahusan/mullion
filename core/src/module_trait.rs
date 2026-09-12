@@ -1,1 +1,1 @@
-pub use vorssaint_module_api::{Module, ModuleError};
+pub use mullion_module_api::{Module, ModuleError};

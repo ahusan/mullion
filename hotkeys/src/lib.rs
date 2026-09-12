@@ -5,7 +5,7 @@ mod win32;
 
 pub use types::Modifiers;
 
-use vorssaint_module_api::ModuleError;
+use mullion_module_api::ModuleError;
 
 /// A cheap, cloneable capability to register global hotkeys. Get one via
 /// [`HotkeyManager::shared`] from `init()`, call [`register`] for each
