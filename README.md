@@ -1,0 +1,84 @@
+# Mullion
+
+A modular Windows system toolkit in native Rust. No Electron, no webview, no
+.NET runtime — it sits in the notification area and stays out of the way.
+
+Named for the bar that divides a window into panes.
+
+## Modules
+
+Each one runs independently and can be switched off from Settings. A disabled
+module holds no threads, hooks or handles.
+
+| Module | What it does | Default |
+| --- | --- | --- |
+| Clipboard History | Recent clips and snippets | on |
+| Per-App Volume Mixer | Master volume plus a slider and mute per app | on |
+| System Monitor | CPU, RAM, GPU, network and disk, with sparklines | on |
+| Window Snapping | Snap windows to zones by hotkey | on |
+| App Switcher | Alt-tab replacement with live previews | on |
+| Screen Capture | Region and window capture | on |
+| WSL Monitor | Per-distro CPU/RAM/disk, which Task Manager can't show | off |
+| Display Control | Monitor brightness and contrast over DDC/CI | off |
+
+`wsl_monitor` and `display_control` are opt-in: the first shells into each
+distro on a timer, and DDC/CI support varies enough across monitors, docks and
+KVMs that it shouldn't be assumed to work.
+
+## Installing
+
+Grab `Mullion-Setup-<version>.exe` and run it. It installs per-user into
+`%LOCALAPPDATA%\Programs\Mullion`, so there's no administrator prompt, and it
+offers a Start Menu shortcut and a "start at sign-in" option. Uninstall from
+Add/Remove Programs like anything else.
+
+Settings live in `%APPDATA%\Mullion\config.toml` and survive uninstalling. An
+existing `vorssaint-win` config is picked up automatically on first run.
+
+## Building
+
+Development happens on WSL2, cross-compiling to Windows.
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+sudo apt install -y mingw-w64 nsis
+
+cargo test --workspace --target x86_64-pc-windows-gnu   # runs via WSL interop
+installer/build-installer.sh                            # -> dist/Mullion-Setup-<version>.exe
+```
+
+`cargo test` (no `--target`) also works on the host for the pure logic —
+settings, the registry, volume command coalescing — since every module gates
+its Win32 surface behind `cfg(windows)`.
+
+The app icon is generated, not checked in as opaque artwork:
+
+```sh
+python3 assets/generate_icon.py
+```
+
+### Running a dev build
+
+Copy the exe to a real NTFS path before launching it. Run straight out of
+`target/`, and its image path is a `\\wsl.localhost\...` UNC that Windows can
+lose track of once the WSL VM goes idle — which shows up as a blank window or
+a "can't find mullion.exe" error while the process is still alive.
+
+```sh
+cp target/x86_64-pc-windows-gnu/release/mullion.exe \
+   "/mnt/c/Users/<you>/AppData/Local/mullion-dev/mullion.exe"
+```
+
+Launch it in the foreground rather than backgrounding it — see the dev notes
+in `PROJECT_PLAN.md`.
+
+## Design notes
+
+- Every module that touches slow hardware owns a background worker thread and
+  publishes a cached snapshot. The UI thread only ever takes a mutex read, so
+  a COM round-trip or a DDC/CI exchange can never stall a frame.
+- Writes from a slider are posted to that worker, coalesced to the newest
+  value, and shielded by a short echo-suppression window so a poll landing
+  mid-drag can't yank the control backwards. See
+  `modules/volume_mixer/src/commands.rs`.
+- No telemetry and no network calls.

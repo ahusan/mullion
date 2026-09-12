@@ -18,3 +18,12 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+
+# The exe ships inside an installer people download, so size is worth a
+# slower release build. `strip` alone takes the bulk of it off; thin LTO
+# keeps link times reasonable while still dropping unused Slint/windows-rs
+# machinery. Unwinding is left on - Slint's event loop relies on it.
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

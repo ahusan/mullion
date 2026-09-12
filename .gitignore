@@ -2,3 +2,6 @@
 **/*.rs.bk
 *.pdb
 .vscode/
+
+# Installer output
+/dist/
