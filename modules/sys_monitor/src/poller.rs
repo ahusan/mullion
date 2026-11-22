@@ -43,10 +43,15 @@ struct Counters {
 impl Counters {
     unsafe fn open() -> Result<Self, ModuleError> {
         let query = PdhQuery::open()?;
+        // "% Processor Utility" is what Task Manager shows: it accounts for
+        // boost and parked cores, where "% Processor Time" reads low on
+        // modern CPUs. It can exceed 100 under turbo; `clamp_percent` caps
+        // it. Older Windows builds lack it, hence the fallback.
         let cpu = query
-            .add("\\Processor(_Total)\\% Processor Time")
+            .add("\\Processor Information(_Total)\\% Processor Utility")
+            .or_else(|| query.add("\\Processor(_Total)\\% Processor Time"))
             .ok_or_else(|| ModuleError("CPU counter unavailable".to_string()))?;
-        // Primes the rate counters' baseline sample - "% Processor Time" and
+        // Primes the rate counters' baseline sample - the CPU counter and
         // the Bytes/sec counters below only report a meaningful value from
         // the second collection onward.
         query.collect();
@@ -54,10 +59,11 @@ impl Counters {
         let disk_read = query.add("\\PhysicalDisk(_Total)\\Disk Read Bytes/sec");
         let disk_write = query.add("\\PhysicalDisk(_Total)\\Disk Write Bytes/sec");
         // No "_Total" instance exists for Network Interface, unlike
-        // PhysicalDisk - sum across whatever adapters are present at
+        // PhysicalDisk - sum across the physical adapters present at
         // startup instead.
-        let net_down = query.add_wildcard("\\Network Interface(*)\\Bytes Received/sec", None);
-        let net_up = query.add_wildcard("\\Network Interface(*)\\Bytes Sent/sec", None);
+        let physical = crate::stats::is_physical_adapter;
+        let net_down = query.add_wildcard("\\Network Interface(*)\\Bytes Received/sec", physical);
+        let net_up = query.add_wildcard("\\Network Interface(*)\\Bytes Sent/sec", physical);
 
         Ok(Self {
             query,

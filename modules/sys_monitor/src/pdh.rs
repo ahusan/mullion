@@ -40,16 +40,16 @@ impl PdhQuery {
 
     /// Expands a wildcarded path (e.g. `\Network Interface(*)\Bytes
     /// Received/sec`) into one counter per instance present right now,
-    /// keeping only instances whose name contains `name_filter` if given.
+    /// keeping only the expanded paths `keep` accepts.
     /// Instances that appear later aren't picked up until the module
     /// restarts - acceptable for a first pass.
-    pub unsafe fn add_wildcard(&self, pattern: &str, name_filter: Option<&str>) -> Vec<PDH_HCOUNTER> {
+    pub unsafe fn add_wildcard(&self, pattern: &str, keep: fn(&str) -> bool) -> Vec<PDH_HCOUNTER> {
         let Some(paths) = expand_wildcard(pattern) else {
             return Vec::new();
         };
         paths
             .iter()
-            .filter(|p| name_filter.map(|f| p.contains(f)).unwrap_or(true))
+            .filter(|p| keep(p))
             .filter_map(|p| self.add(p))
             .collect()
     }

@@ -45,9 +45,43 @@ pub fn clamp_percent(value: f64) -> f32 {
     value.clamp(0.0, 100.0) as f32
 }
 
+/// Whether a `Network Interface` counter path names a real adapter.
+/// Hyper-V/WSL virtual switches, loopback and tunnel pseudo-interfaces carry
+/// traffic the physical NIC already counted, so including them inflates the
+/// total - roughly doubling it while WSL is busy.
+/// ponytail: name heuristic; switch to GetIfTable2's InterfaceAndOperStatusFlags.HardwareInterface if a real NIC ever gets filtered.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_physical_adapter(counter_path: &str) -> bool {
+    const VIRTUAL: &[&str] = &["vethernet", "hyper-v", "loopback", "isatap", "teredo", "wsl"];
+    let path = counter_path.to_ascii_lowercase();
+    !VIRTUAL.iter().any(|marker| path.contains(marker))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_physical_adapters_only() {
+        // Hyper-V/WSL virtual switches forward the host's own traffic, so
+        // summing them alongside the real NIC double-counts it.
+        for path in [
+            "\\Network Interface(Intel[R] Ethernet Connection I219-V)\\Bytes Received/sec",
+            "\\Network Interface(Intel[R] Wi-Fi 6 AX201 160MHz)\\Bytes Sent/sec",
+        ] {
+            assert!(is_physical_adapter(path), "{path}");
+        }
+        for path in [
+            "\\Network Interface(vEthernet [WSL])\\Bytes Received/sec",
+            "\\Network Interface(vEthernet [Default Switch])\\Bytes Received/sec",
+            "\\Network Interface(Hyper-V Virtual Ethernet Adapter)\\Bytes Sent/sec",
+            "\\Network Interface(Software Loopback Interface 1)\\Bytes Sent/sec",
+            "\\Network Interface(isatap.{1234})\\Bytes Sent/sec",
+            "\\Network Interface(Teredo Tunneling Pseudo-Interface)\\Bytes Sent/sec",
+        ] {
+            assert!(!is_physical_adapter(path), "{path}");
+        }
+    }
 
     #[test]
     fn clamps_out_of_range_percentages() {
