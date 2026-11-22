@@ -3,7 +3,7 @@ mod types;
 #[cfg(windows)]
 mod win32;
 
-pub use types::Modifiers;
+pub use types::{Binding, Modifiers};
 
 use mullion_module_api::ModuleError;
 
