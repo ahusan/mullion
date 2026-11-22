@@ -58,7 +58,7 @@ fn main() {
     // Before anything that could fail: with no console in a release build,
     // an uncaught panic - on the UI thread or in any module's worker -
     // otherwise leaves nothing behind to diagnose it with.
-    mullion_core::diagnostics::install_panic_hook();
+    mullion_module_api::diagnostics::install_panic_hook();
 
     // Before the tray icon or any module hooks: a second copy must not
     // register a competing hotkey or a duplicate tray icon. The running

@@ -26,7 +26,7 @@ impl ModuleRegistry {
                     // failure a user reports as "I turned it on and
                     // nothing happened", and in a release build stderr
                     // goes nowhere.
-                    crate::diagnostics::log(&format!(
+                    mullion_module_api::diagnostics::log(&format!(
                         "failed to start module '{}': {e}",
                         module.name()
                     ));

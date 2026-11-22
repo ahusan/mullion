@@ -1,5 +1,6 @@
 mod paths;
 mod sync;
+pub mod diagnostics;
 
 pub use paths::config_dir;
 pub use sync::lock_or_recover;

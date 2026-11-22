@@ -120,22 +120,11 @@ impl ModuleToggles {
 /// at startup so an existing install keeps its settings - see `load`.
 const LEGACY_DIR: &str = "vorssaint-win";
 
-/// `%APPDATA%\mullion\config.toml` on Windows. Falls back to
-/// `$XDG_CONFIG_HOME` / `~/.config` off-Windows purely so the settings layer is
-/// exercisable from a non-Windows dev shell (e.g. `cargo test` under WSL).
+/// `%APPDATA%\mullion\config.toml`. The directory itself comes from
+/// `module-api` so the config file and the log file can never disagree
+/// about where this app keeps its state.
 pub fn config_path() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata)
-            .join("mullion")
-            .join("config.toml");
-    }
-
-    let base = std::env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string())).join(".config")
-        });
-    base.join("mullion").join("config.toml")
+    mullion_module_api::config_dir().join("config.toml")
 }
 
 /// Where this app's config lived before the rename. `None` once nothing is

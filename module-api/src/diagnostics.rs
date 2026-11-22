@@ -20,25 +20,35 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// on someone else's disk; two bounded files keep recent history without it.
 const MAX_LOG_BYTES: u64 = 256 * 1024;
 
-/// `%APPDATA%\mullion\mullion.log`, alongside the config file - so the
-/// fallback path used off-Windows for tests applies here too.
+/// `%APPDATA%\mullion\mullion.log`, beside `config.toml`.
 pub fn log_path() -> PathBuf {
-    crate::settings::config_path().with_file_name("mullion.log")
+    crate::config_dir().join("mullion.log")
 }
 
-/// Appends one timestamped line, best-effort.
+/// Appends one timestamped line to the app log, best-effort.
 pub fn log(message: &str) {
-    let path = log_path();
+    append_line(&log_path(), &log_line(now_secs(), message));
+}
+
+/// One formatted log line, including its trailing newline. Split out from
+/// `log` so the format is pinned by a test that needs no clock and no disk.
+fn log_line(secs: u64, message: &str) -> String {
+    format!("{} {message}\n", format_utc(secs))
+}
+
+/// Writes one line to `path`, creating parents and rotating first.
+/// Swallows every error: logging runs *while* something is already going
+/// wrong, so it must never become the second failure.
+fn append_line(path: &Path, line: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    rotate_if_oversized(&path);
+    rotate_if_oversized(path);
 
-    let line = format!("{} {message}\n", format_utc(now_secs()));
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&path)
+        .open(path)
     {
         let _ = file.write_all(line.as_bytes());
     }
@@ -172,7 +182,59 @@ mod tests {
     fn log_path_sits_beside_the_config_file() {
         let log = log_path();
         assert_eq!(log.file_name().unwrap(), "mullion.log");
-        assert_eq!(log.parent(), crate::settings::config_path().parent());
+        assert_eq!(log.parent().unwrap(), crate::config_dir());
+    }
+
+    #[test]
+    fn a_log_line_carries_its_timestamp_and_a_newline() {
+        assert_eq!(
+            log_line(0, "module started"),
+            "1970-01-01 00:00:00Z module started\n"
+        );
+    }
+
+    #[test]
+    fn append_line_creates_missing_parents_and_appends() {
+        let dir = std::env::temp_dir().join(format!(
+            "mullion-diagnostics-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let path = dir.join("nested").join("mullion.log");
+
+        append_line(&path, "first\n");
+        append_line(&path, "second\n");
+
+        let contents = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(contents, "first\nsecond\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_oversized_log_rotates_to_dot_old() {
+        let dir = std::env::temp_dir().join(format!(
+            "mullion-rotate-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mullion.log");
+
+        std::fs::write(&path, "x".repeat(MAX_LOG_BYTES as usize + 1)).unwrap();
+        append_line(&path, "after rotation\n");
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "after rotation\n",
+            "the live log restarts empty"
+        );
+        assert!(
+            path.with_extension("log.old").exists(),
+            "the oversized content moves to mullion.log.old"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

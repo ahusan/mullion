@@ -1,5 +1,4 @@
 pub mod autostart;
-pub mod diagnostics;
 pub mod panel_position;
 pub mod module_trait;
 pub mod registry;
