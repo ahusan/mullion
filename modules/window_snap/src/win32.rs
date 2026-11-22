@@ -47,7 +47,7 @@ pub fn register_all(manager: &HotkeyManager) -> Result<Vec<HotkeyHandle>, Module
         )));
     }
     for failure in &failures {
-        eprintln!("window_snap: {failure}");
+        mullion_module_api::diagnostics::log(&format!("window_snap: {failure}"));
     }
     Ok(handles)
 }

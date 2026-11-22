@@ -572,11 +572,11 @@ fn open_settings_window(
             // start" hint shows the real state, so a failure here doesn't
             // masquerade as "your click did nothing".
             if let Err(e) = registry.set_enabled(id.as_str(), enabled) {
-                eprintln!("mullion: {e}");
+                mullion_module_api::diagnostics::log(&format!("module toggle: {e}"));
             }
             settings.borrow_mut().modules.set(id.as_str(), enabled);
             if let Err(e) = settings::save(&settings.borrow()) {
-                eprintln!("mullion: failed to save settings: {e}");
+                mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
             }
             if let Some(settings_window) = slot.borrow().as_ref() {
                 refresh_settings_rows(settings_window, &registry, &settings.borrow());
@@ -596,7 +596,7 @@ fn open_settings_window(
                 .borrow_mut()
                 .set_tray_readout_enabled(key.as_str(), enabled);
             if let Err(e) = settings::save(&settings.borrow()) {
-                eprintln!("mullion: failed to save settings: {e}");
+                mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
             }
             if let Some(settings_window) = slot.borrow().as_ref() {
                 refresh_settings_rows(settings_window, &registry.borrow(), &settings.borrow());
@@ -683,7 +683,7 @@ fn open_volume_mixer_window(
                 .borrow_mut()
                 .set_volume_app_hidden(process_name.as_str(), hidden);
             if let Err(e) = settings::save(&settings.borrow()) {
-                eprintln!("mullion: failed to save settings: {e}");
+                mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
             }
             if let Some(mixer_window) = slot.borrow().as_ref() {
                 refresh_mixer_window(mixer_window, &registry.borrow(), &settings.borrow());
@@ -762,7 +762,7 @@ fn open_clipboard_window(
                 .get_as::<clipboard::Clipboard>("clipboard")
             {
                 if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
-                    eprintln!("mullion: {e}");
+                    mullion_module_api::diagnostics::log(&format!("clipboard: {e}"));
                 }
             }
         });

@@ -78,7 +78,7 @@ pub fn spawn(hotkeys: &HotkeyManager, output_dir: PathBuf) -> Result<CaptureHand
 fn spawn_capture(output_dir: PathBuf, last_path: Arc<Mutex<Option<PathBuf>>>) {
     std::thread::spawn(move || match capture_primary_monitor(&output_dir) {
         Ok(path) => *lock_or_recover(&last_path) = Some(path),
-        Err(e) => eprintln!("capture: {e}"),
+        Err(e) => mullion_module_api::diagnostics::log(&format!("capture: {e}")),
     });
 }
 

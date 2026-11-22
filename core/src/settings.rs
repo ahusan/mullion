@@ -149,7 +149,10 @@ pub fn load() -> Settings {
         if let Ok(contents) = std::fs::read_to_string(&legacy) {
             let settings: Settings = toml::from_str(&contents).unwrap_or_default();
             if let Err(e) = save(&settings) {
-                eprintln!("mullion: could not migrate settings from {}: {e}", legacy.display());
+                mullion_module_api::diagnostics::log(&format!(
+                    "settings: could not migrate from {}: {e}",
+                    legacy.display()
+                ));
             }
             return settings;
         }
