@@ -13,6 +13,7 @@
 //! coalescing a drag's burst of writes, and letting a just-written value
 //! outrank a stale read - live in `commands`.
 
+use mullion_module_api::lock_or_recover;
 use crate::com::Device;
 use crate::commands::{coalesce, Command, EchoGuard, Target};
 use crate::friendly_name::FriendlyNameCache;
@@ -97,7 +98,7 @@ fn run(
     let mut echo = EchoGuard::default();
 
     match unsafe { device.snapshot(&mut names) } {
-        Ok(snapshot) => *state.lock().unwrap() = snapshot,
+        Ok(snapshot) => *lock_or_recover(&state) = snapshot,
         Err(e) => {
             let _ = ready_tx.send(Err(format!("initial audio snapshot failed: {e}")));
             unsafe { CoUninitialize() };
@@ -151,7 +152,7 @@ fn run(
         // Reflect the write immediately rather than waiting for the next
         // poll, so the UI's very next refresh already agrees with what the
         // user just did.
-        let mut current = state.lock().unwrap();
+        let mut current = lock_or_recover(&state);
         echo.apply(&mut current, now);
     }
 
@@ -182,7 +183,7 @@ fn poll(
 
     let now = Instant::now();
     echo.prune(now);
-    let mut current = state.lock().unwrap();
+    let mut current = lock_or_recover(state);
     *current = fresh;
     echo.apply(&mut current, now);
 }

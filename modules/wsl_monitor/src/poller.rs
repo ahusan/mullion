@@ -1,3 +1,4 @@
+use mullion_module_api::lock_or_recover;
 use crate::stats::{
     cpu_percent, parse_df_output, parse_proc_meminfo, parse_proc_stat, parse_wsl_list, CpuTimes,
 };
@@ -5,7 +6,7 @@ use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -47,17 +48,6 @@ impl PollerHandle {
     }
 }
 
-/// Takes the snapshot lock, recovering it if a previous holder panicked.
-///
-/// The alternative - `.unwrap()` - escalates one transient panic into a
-/// permanent outage: the mutex stays poisoned, so every later dashboard
-/// refresh panics on the UI thread too. The value behind it is a plain
-/// cached snapshot with no invariant that a panic could leave half-applied,
-/// so taking it back is safe; a stale or empty reading beats killing the app.
-pub fn lock_stats(stats: &Mutex<Vec<DistroStats>>) -> MutexGuard<'_, Vec<DistroStats>> {
-    stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 pub fn spawn(stats: Arc<Mutex<Vec<DistroStats>>>) -> PollerHandle {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let join = std::thread::spawn(move || run(stats, stop_rx));
@@ -84,7 +74,7 @@ fn run(stats: Arc<Mutex<Vec<DistroStats>>>, stop_rx: mpsc::Receiver<()>) {
                 distro.disk_total_bytes / 1_000_000_000,
             );
         }
-        *lock_stats(&stats) = snapshot;
+        *lock_or_recover(&stats) = snapshot;
 
         match stop_rx.recv_timeout(POLL_INTERVAL) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,

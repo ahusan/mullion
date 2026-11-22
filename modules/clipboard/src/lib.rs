@@ -5,6 +5,7 @@ mod win32;
 
 pub use history::{display_text, preview, ClipboardHistory};
 
+use mullion_module_api::lock_or_recover;
 use std::sync::{Arc, Mutex};
 use mullion_module_api::{Module, ModuleError};
 
@@ -34,9 +35,7 @@ impl Clipboard {
     /// Most-recent-first snapshot of captured clipboard text, for the
     /// history panel UI.
     pub fn history_snapshot(&self) -> Vec<String> {
-        self.history
-            .lock()
-            .unwrap()
+        lock_or_recover(&self.history)
             .entries()
             .map(str::to_owned)
             .collect()
@@ -55,7 +54,7 @@ impl Clipboard {
     }
 
     pub fn clear_history(&self) {
-        self.history.lock().unwrap().clear();
+        lock_or_recover(&self.history).clear();
     }
 }
 

@@ -1,3 +1,4 @@
+use mullion_module_api::lock_or_recover;
 use crate::types::Modifiers;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -53,7 +54,11 @@ static SHARED: OnceLock<Mutex<Weak<Inner>>> = OnceLock::new();
 
 pub fn shared_inner() -> Result<Arc<Inner>, ModuleError> {
     let slot = SHARED.get_or_init(|| Mutex::new(Weak::new()));
-    let mut guard = slot.lock().unwrap();
+    // Recovering rather than unwrapping: this guards a `Weak`, which has no
+    // invalid state a panic could leave behind, and poisoning it would make
+    // `HotkeyManager::shared()` fail forever - silently killing window_snap,
+    // capture and switcher together until the app restarts.
+    let mut guard = lock_or_recover(slot);
     if let Some(inner) = guard.upgrade() {
         return Ok(inner);
     }
@@ -130,7 +135,10 @@ impl Drop for Inner {
         unsafe {
             let _ = PostThreadMessageW(self.thread_id, WM_SHUTDOWN, WPARAM(0), LPARAM(0));
         }
-        if let Some(join) = self.join.lock().unwrap().take() {
+        // A panic inside a drop that runs while unwinding aborts the whole
+        // process, so this is the most dangerous `.unwrap()` of the set. It
+        // guards a single `Option<JoinHandle>` take.
+        if let Some(join) = lock_or_recover(&self.join).take() {
             let _ = join.join();
         }
     }

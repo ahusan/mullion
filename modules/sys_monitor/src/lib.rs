@@ -11,6 +11,7 @@ mod poller;
 pub use history::{memory_pressure, MemoryPressure, SessionTotals};
 pub use stats::{DiskStats, GpuStats, NetworkStats, SystemStats};
 
+use mullion_module_api::lock_or_recover;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use mullion_module_api::{Module, ModuleError};
@@ -49,19 +50,19 @@ impl SysMonitor {
     /// Latest CPU/RAM/GPU snapshot, for a future tray display. `None` until
     /// the module has been running long enough for its first sample.
     pub fn current(&self) -> Option<SystemStats> {
-        self.state.lock().unwrap().current
+        lock_or_recover(&self.state).current
     }
 
     /// Up to `history::HISTORY_CAPACITY` past samples, oldest-first, for
     /// sparkline history. Empty until the module has enough ticks behind
     /// it to have pushed anything.
     pub fn history(&self) -> Vec<SystemStats> {
-        self.state.lock().unwrap().history.iter().copied().collect()
+        lock_or_recover(&self.state).history.iter().copied().collect()
     }
 
     /// Bytes transferred/read/written since the module started.
     pub fn session_totals(&self) -> SessionTotals {
-        self.state.lock().unwrap().totals
+        lock_or_recover(&self.state).totals
     }
 
     /// All three pieces of state under a single lock acquisition, so a
@@ -71,7 +72,7 @@ impl SysMonitor {
     /// to tick in between. Callers that need only the latest sample (the
     /// tray tooltip) can keep using `current()`.
     pub fn snapshot(&self) -> (Option<SystemStats>, Vec<SystemStats>, SessionTotals) {
-        let state = self.state.lock().unwrap();
+        let state = lock_or_recover(&self.state);
         (
             state.current,
             state.history.iter().copied().collect(),
@@ -109,7 +110,7 @@ impl Module for SysMonitor {
         if let Some(poller) = self.poller.take() {
             poller.stop();
         }
-        *self.state.lock().unwrap() = MonitorState::default();
+        *lock_or_recover(&self.state) = MonitorState::default();
     }
 
     #[cfg(not(windows))]

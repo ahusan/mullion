@@ -1,3 +1,4 @@
+use mullion_module_api::lock_or_recover;
 use crate::paths::capture_file_path;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -42,7 +43,7 @@ impl CaptureHandle {
     /// Path of the most recent successful capture (hotkey- or UI-triggered),
     /// for the capture panel to show/link to. `None` until the first one.
     pub fn last_path(&self) -> Option<PathBuf> {
-        self.last_path.lock().unwrap().clone()
+        lock_or_recover(&self.last_path).clone()
     }
 
     /// The capture panel's "Capture now" button - same fresh-thread pipeline
@@ -76,7 +77,7 @@ pub fn spawn(hotkeys: &HotkeyManager, output_dir: PathBuf) -> Result<CaptureHand
 
 fn spawn_capture(output_dir: PathBuf, last_path: Arc<Mutex<Option<PathBuf>>>) {
     std::thread::spawn(move || match capture_primary_monitor(&output_dir) {
-        Ok(path) => *last_path.lock().unwrap() = Some(path),
+        Ok(path) => *lock_or_recover(&last_path) = Some(path),
         Err(e) => eprintln!("capture: {e}"),
     });
 }

@@ -1,3 +1,4 @@
+use mullion_module_api::lock_or_recover;
 use crate::gpu::GpuSource;
 use crate::history;
 use crate::pdh::PdhQuery;
@@ -179,7 +180,7 @@ unsafe fn run(
                     disk,
                 };
 
-                let mut state = state.lock().unwrap();
+                let mut state = lock_or_recover(&state);
                 history::push_capped(&mut state.history, history::HISTORY_CAPACITY, sample);
                 state.totals = history::accumulate_session_totals(
                     state.totals,

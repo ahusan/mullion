@@ -1,3 +1,4 @@
+use mullion_module_api::lock_or_recover;
 use crate::history::ClipboardHistory;
 use std::cell::RefCell;
 use std::sync::{mpsc, Arc, Mutex};
@@ -134,7 +135,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             eprintln!("clipboard: captured {} chars", text.chars().count());
             HISTORY.with(|cell| {
                 if let Some(history) = cell.borrow().as_ref() {
-                    history.lock().unwrap().push(text);
+                    lock_or_recover(history).push(text);
                 }
             });
         }

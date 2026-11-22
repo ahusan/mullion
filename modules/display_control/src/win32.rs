@@ -1,3 +1,4 @@
+use mullion_module_api::lock_or_recover;
 use crate::model::{clean_description, MonitorInfo, Range};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -89,15 +90,15 @@ fn run(
         }
     };
     let names: Vec<String> = physical.iter().map(describe).collect();
-    *stats.lock().unwrap() = list(&physical, &names, &[]);
+    *lock_or_recover(&stats) = list(&physical, &names, &[]);
     let _ = ready_tx.send(Ok(()));
 
     loop {
         let first = match command_rx.recv_timeout(POLL_INTERVAL) {
             Ok(cmd) => cmd,
             Err(RecvTimeoutError::Timeout) => {
-                let previous = stats.lock().unwrap().clone();
-                *stats.lock().unwrap() = list(&physical, &names, &previous);
+                let previous = lock_or_recover(&stats).clone();
+                *lock_or_recover(&stats) = list(&physical, &names, &previous);
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -142,7 +143,7 @@ fn run(
         // paying for another slow DDC/CI read-back right away. The next
         // periodic poll corrects this if the monitor clamped or rounded to
         // something else.
-        let mut current = stats.lock().unwrap();
+        let mut current = lock_or_recover(&stats);
         for m in current.iter_mut() {
             if let Some(&value) = latest_brightness.get(&m.id) {
                 if let Some(range) = m.brightness.as_mut() {

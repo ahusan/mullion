@@ -5,6 +5,7 @@ mod win32;
 
 pub use model::{MonitorInfo, Range};
 
+use mullion_module_api::lock_or_recover;
 use std::sync::{Arc, Mutex};
 use mullion_module_api::{Module, ModuleError};
 
@@ -33,7 +34,7 @@ impl DisplayControl {
     /// cheap mutex read, not a live DDC/CI query (see `win32`'s poller for
     /// why). Empty until the module's first poll completes.
     pub fn list_monitors(&self) -> Vec<MonitorInfo> {
-        self.stats.lock().unwrap().clone()
+        lock_or_recover(&self.stats).clone()
     }
 
     #[cfg(windows)]
@@ -97,7 +98,7 @@ impl Module for DisplayControl {
         if let Some(poller) = self.poller.take() {
             poller.stop();
         }
-        *self.stats.lock().unwrap() = Vec::new();
+        *lock_or_recover(&self.stats) = Vec::new();
     }
 
     #[cfg(not(windows))]

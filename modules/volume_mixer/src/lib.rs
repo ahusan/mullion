@@ -11,6 +11,7 @@ mod poller;
 pub use commands::{Command, Target};
 pub use model::{AudioSession, MixerSnapshot};
 
+use mullion_module_api::lock_or_recover;
 use std::sync::{Arc, Mutex};
 use mullion_module_api::{Module, ModuleError};
 
@@ -44,12 +45,12 @@ impl VolumeMixer {
     /// poll. A cheap clone of cached state, safe to call from the UI thread
     /// on every frame - not a live Core Audio query.
     pub fn snapshot(&self) -> MixerSnapshot {
-        self.state.lock().unwrap().clone()
+        lock_or_recover(&self.state).clone()
     }
 
     /// Current playback sessions, one per app producing sound.
     pub fn list_sessions(&self) -> Vec<AudioSession> {
-        self.state.lock().unwrap().sessions.clone()
+        lock_or_recover(&self.state).sessions.clone()
     }
 
     pub fn set_volume(&self, pid: u32, level: f32) {
@@ -125,7 +126,7 @@ impl Module for VolumeMixer {
         if let Some(poller) = self.poller.take() {
             poller.stop();
         }
-        *self.state.lock().unwrap() = MixerSnapshot::default();
+        *lock_or_recover(&self.state) = MixerSnapshot::default();
     }
 
     #[cfg(not(windows))]

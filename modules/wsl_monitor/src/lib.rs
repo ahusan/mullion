@@ -39,7 +39,7 @@ impl WslMonitor {
     /// distros are currently running.
     #[cfg(windows)]
     pub fn current(&self) -> Vec<poller::DistroStats> {
-        poller::lock_stats(&self.stats).clone()
+        mullion_module_api::lock_or_recover(&self.stats).clone()
     }
 }
 
@@ -75,7 +75,7 @@ impl Module for WslMonitor {
         if let Some(poller) = self.poller.take() {
             poller.stop();
         }
-        poller::lock_stats(&self.stats).clear();
+        mullion_module_api::lock_or_recover(&self.stats).clear();
     }
 
     #[cfg(not(windows))]
