@@ -2,9 +2,10 @@ use crate::stats::{
     cpu_percent, parse_df_output, parse_proc_meminfo, parse_proc_stat, parse_wsl_list, CpuTimes,
 };
 use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -13,6 +14,14 @@ use std::time::Duration;
 /// this stays on the slower end of the plan's suggested 2-5s range.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
 const SPLIT_MARKER: &str = "---MULLION-SPLIT---";
+
+/// Mullion is a GUI-subsystem process and so owns no console. Without this
+/// flag Windows gives every `wsl.exe` we spawn a brand-new console window,
+/// which takes the foreground - and core's panel reads a foreground it
+/// doesn't own as "the user clicked away" and hides itself
+/// (`foreground_is_own_process`). That fired once per poll, so enabling
+/// this module made the panel impossible to keep on screen.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DistroStats {
@@ -36,6 +45,17 @@ impl PollerHandle {
             let _ = join.join();
         }
     }
+}
+
+/// Takes the snapshot lock, recovering it if a previous holder panicked.
+///
+/// The alternative - `.unwrap()` - escalates one transient panic into a
+/// permanent outage: the mutex stays poisoned, so every later dashboard
+/// refresh panics on the UI thread too. The value behind it is a plain
+/// cached snapshot with no invariant that a panic could leave half-applied,
+/// so taking it back is safe; a stale or empty reading beats killing the app.
+pub fn lock_stats(stats: &Mutex<Vec<DistroStats>>) -> MutexGuard<'_, Vec<DistroStats>> {
+    stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub fn spawn(stats: Arc<Mutex<Vec<DistroStats>>>) -> PollerHandle {
@@ -64,7 +84,7 @@ fn run(stats: Arc<Mutex<Vec<DistroStats>>>, stop_rx: mpsc::Receiver<()>) {
                 distro.disk_total_bytes / 1_000_000_000,
             );
         }
-        *stats.lock().unwrap() = snapshot;
+        *lock_stats(&stats) = snapshot;
 
         match stop_rx.recv_timeout(POLL_INTERVAL) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
@@ -123,6 +143,7 @@ fn poll_distro(name: &str, previous_cpu: &mut HashMap<String, CpuTimes>) -> Opti
 fn run_wsl<const N: usize>(args: [&str; N]) -> Option<Vec<u8>> {
     Command::new("wsl.exe")
         .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()
         .and_then(|out| out.status.success().then_some(out.stdout))
