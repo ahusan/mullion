@@ -14,12 +14,27 @@ pub struct Settings {
     /// Stat keys (see `main.rs`'s `TRAY_READOUTS`) shown in the tray icon's
     /// hover tooltip, in the order the user enabled them.
     pub tray_readouts: Vec<String>,
+    pub appearance: Appearance,
 
     /// Pre-move location of `volume_mixer.hidden_apps`. Read on load,
     /// folded into the new section, and dropped on the next save - see
     /// `parse`. Never read anywhere else.
     #[serde(default, skip_serializing)]
     hidden_volume_apps: Vec<String>,
+}
+
+/// `[appearance]`: how the UI looks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    /// An `accent::Accent` id: "windows", "copper", "blue", "mint" or "violet".
+    pub accent: String,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self { accent: "windows".to_string() }
+    }
 }
 
 impl Default for Settings {
@@ -33,6 +48,7 @@ impl Default for Settings {
             wsl_monitor: wsl_monitor::Settings::default(),
             hotkeys: crate::hotkey_bindings::HotkeyBindings::default(),
             tray_readouts: vec!["cpu".to_string(), "ram".to_string()],
+            appearance: Appearance::default(),
             hidden_volume_apps: Vec::new(),
         }
     }
@@ -200,6 +216,12 @@ pub fn save(settings: &Settings) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_defaults_to_windows_accent() {
+        assert_eq!(parse("").unwrap().appearance.accent, "windows");
+        assert_eq!(parse("[appearance]\naccent = \"mint\"\n").unwrap().appearance.accent, "mint");
+    }
 
     /// The shape an installed config.toml has *before* this change, with
     /// hidden_volume_apps at the top level. Parsing it must not lose the

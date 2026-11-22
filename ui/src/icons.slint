@@ -1,0 +1,24 @@
+import { Theme } from "theme.slint";
+
+// Monochrome stroke icons from ui/src/icons/, drawn for this project from
+// the mockup (not Vorssaint's). `colorize` repaints them in `tint`.
+export component Icon inherits Image {
+    in property <string> name;
+    in property <brush> tint: Theme.ink-2;
+    width: 16px;
+    height: 16px;
+    colorize: tint;
+    source: name == "chart" ? @image-url("icons/chart.svg")
+        : name == "vol" ? @image-url("icons/vol.svg")
+        : name == "mute" ? @image-url("icons/mute.svg")
+        : name == "sun" ? @image-url("icons/sun.svg")
+        : name == "contrast" ? @image-url("icons/contrast.svg")
+        : name == "clip" ? @image-url("icons/clip.svg")
+        : name == "cam" ? @image-url("icons/cam.svg")
+        : name == "term" ? @image-url("icons/term.svg")
+        : name == "mon" ? @image-url("icons/mon.svg")
+        : name == "gear" ? @image-url("icons/gear.svg")
+        : name == "hide" ? @image-url("icons/hide.svg")
+        : name == "show" ? @image-url("icons/show.svg")
+        : @image-url("icons/mark.svg");
+}

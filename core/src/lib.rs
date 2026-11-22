@@ -1,3 +1,4 @@
+pub mod accent;
 pub mod autostart;
 pub mod glass;
 pub mod hotkey_bindings;

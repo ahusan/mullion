@@ -1,0 +1,43 @@
+// Every colour and radius the UI uses. Values are the approved mockup's
+// tokens (.superpowers/brainstorm/*/content/panels.html :root); no other
+// .slint file may hold a colour literal.
+export global Theme {
+    // Set from Rust (core/src/accent.rs) on every window.
+    in-out property <color> accent: #f0a274;
+    out property <color> accent-dim: accent.with-alpha(0.22);
+
+    // Panel background over the DWM backdrop, and without it.
+    out property <color> glass-tint: #1e1e248c;
+    out property <color> solid-bg: #1c1c22;
+    out property <color> panel-border: #ffffff14;
+
+    out property <color> card: #ffffff0e;
+    out property <color> card-hi: #ffffff17;
+    out property <color> card-border: #ffffff0a;
+    out property <color> line: #ffffff14;
+    out property <color> highlight: #ffffff12;
+    out property <color> button: #ffffff0d;
+    out property <color> track: #ffffff1f;
+    out property <color> bar-track: #ffffff1a;
+    out property <color> tab-track: #00000038;
+
+    out property <color> ink: #f2f2f5;
+    out property <color> ink-2: #f2f2f59e;
+    out property <color> ink-3: #f2f2f561;
+    out property <color> ink-faint: #ffffff59;
+    out property <color> on-accent: #1b1b1f;
+    out property <color> knob: #ffffff;
+    out property <color> knob-shadow: #00000066;
+
+    out property <color> danger: #ff6b6b;
+    out property <color> danger-bg: #ff6b6b1f;
+    out property <color> ok: #8ce99a;
+    out property <color> ok-bg: #51cf6629;
+    out property <color> warn: #ffd166;
+    out property <color> warn-bg: #ffd16629;
+    out property <color> bad: #ff8787;
+    out property <color> bad-bg: #ff6b6b29;
+
+    out property <length> radius-panel: 16px;
+    out property <length> radius-card: 12px;
+}

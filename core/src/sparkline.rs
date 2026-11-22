@@ -40,6 +40,16 @@ pub fn sparkline_path(
     commands
 }
 
+/// Closes a `sparkline_path` line down to the bottom of its viewbox, for
+/// the soft fill under the line. Empty in, empty out.
+pub fn area_path(line: &str, viewbox_width: f32, viewbox_height: f32) -> String {
+    let line = line.trim_end();
+    if line.is_empty() {
+        return String::new();
+    }
+    format!("{line} L {viewbox_width} {viewbox_height} L 0 {viewbox_height} Z")
+}
+
 /// The larger peak across two related series (e.g. network down/up, or
 /// disk read/write) sharing one sparkline scale, floored at 1.0 so a
 /// flat-zero pair still gets a usable (non-zero) `max_value`. Pair with
@@ -52,6 +62,16 @@ pub fn shared_max(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn area_path_closes_to_the_baseline() {
+        // sparkline_path output ends in a space; area_path must not double it
+        assert_eq!(
+            area_path("M 0.00 10.00 L 100.00 20.00 ", 100.0, 30.0),
+            "M 0.00 10.00 L 100.00 20.00 L 100 30 L 0 30 Z"
+        );
+        assert_eq!(area_path("", 100.0, 30.0), "");
+    }
 
     #[test]
     fn returns_empty_string_for_fewer_than_two_values() {

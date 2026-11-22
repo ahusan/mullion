@@ -80,6 +80,15 @@ fn main() {
     };
 
     let settings = Rc::new(RefCell::new(settings::load()));
+    {
+        let configured = &settings.borrow().appearance.accent;
+        let parsed = mullion_core::accent::Accent::parse(configured);
+        if !parsed.id().eq_ignore_ascii_case(configured.trim()) {
+            mullion_module_api::diagnostics::log(&format!(
+                "settings: unknown [appearance] accent {configured:?}, using the Windows accent"
+            ));
+        }
+    }
     let registry = Rc::new(RefCell::new(mullion_core::build_registry(
         &settings.borrow(),
     )));
@@ -237,6 +246,7 @@ fn main() {
                                 last_tray_rect.get(),
                                 &registry,
                                 &models,
+                                &settings.borrow(),
                             );
                         }
                     } else if event.id.0 == settings_id {
@@ -271,6 +281,7 @@ fn main() {
                                 &last_auto_dismiss,
                                 &registry,
                                 &models,
+                                &settings.borrow(),
                             );
                         }
                     }
@@ -344,7 +355,13 @@ fn main() {
                 // Someone launched the app again while it was already
                 // running; treat it as "show me the panel".
                 if instance.take_show_request() {
-                    show_panel_near_tray(&window, last_tray_rect.get(), &registry, &models);
+                    show_panel_near_tray(
+                        &window,
+                        last_tray_rect.get(),
+                        &registry,
+                        &models,
+                        &settings.borrow(),
+                    );
                     return;
                 }
                 if !window.window().is_visible() {
@@ -400,7 +417,10 @@ fn position_and_show(
     tray_rect: mullion_core::panel_position::ScreenRect,
     registry: &Rc<RefCell<ModuleRegistry>>,
     models: &DashboardModels,
+    settings: &Settings,
 ) {
+    // Re-read every open, so a Windows accent change shows without a restart.
+    push_accent(window.global::<Theme>(), settings);
     let handle = window.window();
     // Windows can restore this window's size from its own window-placement
     // memory (keyed by exe path/window identity) on a fresh launch,
@@ -455,6 +475,13 @@ fn position_and_show(
     }
 }
 
+/// Paints `theme` (one window's `Theme` global) in the configured accent.
+fn push_accent(theme: Theme<'_>, settings: &Settings) {
+    use mullion_core::accent::{self, Accent};
+    let rgb = accent::resolve(Accent::parse(&settings.appearance.accent), accent::windows_accent);
+    theme.set_accent(slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
+}
+
 /// Used by the tray menu's "Show Mullion" item, which has no click
 /// position of its own - falls back to the primary screen's bottom-right
 /// corner if the tray icon's rect hasn't been observed yet (e.g. before
@@ -464,6 +491,7 @@ fn show_panel_near_tray(
     tray_rect: Option<mullion_core::panel_position::ScreenRect>,
     registry: &Rc<RefCell<ModuleRegistry>>,
     models: &DashboardModels,
+    settings: &Settings,
 ) {
     let screen_size = primary_screen_size();
     let tray_rect = tray_rect.unwrap_or(mullion_core::panel_position::ScreenRect {
@@ -472,7 +500,7 @@ fn show_panel_near_tray(
         width: 0.0,
         height: 0.0,
     });
-    position_and_show(window, tray_rect, registry, models);
+    position_and_show(window, tray_rect, registry, models, settings);
 }
 
 /// Left-click handler: hides the panel if it's already open, otherwise
@@ -484,6 +512,7 @@ fn toggle_panel(
     last_auto_dismiss: &Cell<Option<Instant>>,
     registry: &Rc<RefCell<ModuleRegistry>>,
     models: &DashboardModels,
+    settings: &Settings,
 ) {
     if window.window().is_visible() {
         let _ = window.window().hide();
@@ -502,7 +531,7 @@ fn toggle_panel(
         return;
     }
 
-    position_and_show(window, tray_rect, registry, models);
+    position_and_show(window, tray_rect, registry, models, settings);
 }
 
 /// Whether the window the user is currently working in belongs to this
@@ -558,11 +587,13 @@ fn open_settings_window(
     let mut slot_ref = slot.borrow_mut();
     if let Some(existing) = slot_ref.as_ref() {
         refresh_settings_rows(existing, &registry.borrow(), &settings.borrow());
+        push_accent(existing.global::<Theme>(), &settings.borrow());
         let _ = existing.show();
         return;
     }
 
     let settings_window = SettingsWindow::new().expect("failed to create settings window");
+    push_accent(settings_window.global::<Theme>(), &settings.borrow());
     refresh_settings_rows(&settings_window, &registry.borrow(), &settings.borrow());
 
     {

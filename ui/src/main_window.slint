@@ -5,6 +5,9 @@ import { VolumeMixerWindow, AudioSessionRow } from "volume_mixer_window.slint";
 export { VolumeMixerWindow, AudioSessionRow }
 import { ClipboardHistoryWindow, ClipboardEntryRow } from "clipboard_history_window.slint";
 export { ClipboardHistoryWindow, ClipboardEntryRow }
+import { Theme } from "theme.slint";
+export { Theme }
+import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline as GlassSparkline, Bar, Chip, TabStrip, TabItem } from "widgets.slint";
 
 export struct VolumeSessionRow {
     pid: int,
@@ -214,7 +217,7 @@ export component MainWindow inherits Window {
     callback quit();
 
     Rectangle {
-        background: glass ? #1e1e248c : #1c1c22;
+        background: glass ? Theme.glass-tint : Theme.solid-bg;
         border-radius: glass ? 0px : 12px;
         clip: true;
 
