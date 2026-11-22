@@ -52,68 +52,60 @@ impl Settings {
     }
 }
 
-/// Per-module enable state, persisted to `config.toml`. `wsl_monitor` defaults to
-/// `false` — it's opt-in only and must never poll in the background for a user
-/// who hasn't explicitly turned it on. `display_control` defaults to
-/// `false` too - DDC/CI reliability varies wildly across monitors/docks/
-/// KVMs and hasn't been verified on real hardware yet. Every other module
-/// is a reasonable default-on.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ModuleToggles {
-    pub volume_mixer: bool,
-    pub sys_monitor: bool,
-    pub window_snap: bool,
-    pub clipboard: bool,
-    pub switcher: bool,
-    pub capture: bool,
-    pub wsl_monitor: bool,
-    pub display_control: bool,
+/// Declares every module's toggle once: the field, its default, and the
+/// `get`/`set` arms that the UI addresses it by. Keeping these together is
+/// the point - they were previously three separate lists that had to be
+/// edited in lockstep, and a module added to one but not the others would
+/// compile cleanly and silently never start.
+macro_rules! module_toggles {
+    ($($field:ident = $default:expr),+ $(,)?) => {
+        /// Per-module enable state, persisted to `config.toml`.
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct ModuleToggles {
+            $(pub $field: bool),+
+        }
+
+        impl Default for ModuleToggles {
+            fn default() -> Self {
+                Self { $($field: $default),+ }
+            }
+        }
+
+        impl ModuleToggles {
+            /// Every module name, in registration order.
+            pub const NAMES: &'static [&'static str] = &[$(stringify!($field)),+];
+
+            pub fn get(&self, module_name: &str) -> bool {
+                match module_name {
+                    $(stringify!($field) => self.$field,)+
+                    _ => false,
+                }
+            }
+
+            pub fn set(&mut self, module_name: &str, enabled: bool) {
+                match module_name {
+                    $(stringify!($field) => self.$field = enabled,)+
+                    _ => {}
+                }
+            }
+        }
+    };
 }
 
-impl Default for ModuleToggles {
-    fn default() -> Self {
-        Self {
-            volume_mixer: true,
-            sys_monitor: true,
-            window_snap: true,
-            clipboard: true,
-            switcher: true,
-            capture: true,
-            wsl_monitor: false,
-            display_control: false,
-        }
-    }
-}
-
-impl ModuleToggles {
-    pub fn get(&self, module_name: &str) -> bool {
-        match module_name {
-            "volume_mixer" => self.volume_mixer,
-            "sys_monitor" => self.sys_monitor,
-            "window_snap" => self.window_snap,
-            "clipboard" => self.clipboard,
-            "switcher" => self.switcher,
-            "capture" => self.capture,
-            "wsl_monitor" => self.wsl_monitor,
-            "display_control" => self.display_control,
-            _ => false,
-        }
-    }
-
-    pub fn set(&mut self, module_name: &str, enabled: bool) {
-        match module_name {
-            "volume_mixer" => self.volume_mixer = enabled,
-            "sys_monitor" => self.sys_monitor = enabled,
-            "window_snap" => self.window_snap = enabled,
-            "clipboard" => self.clipboard = enabled,
-            "switcher" => self.switcher = enabled,
-            "capture" => self.capture = enabled,
-            "wsl_monitor" => self.wsl_monitor = enabled,
-            "display_control" => self.display_control = enabled,
-            _ => {}
-        }
-    }
+// `wsl_monitor` is opt-in: it shells into every running distro on a timer
+// and must never do that for someone who did not ask. `display_control` is
+// opt-in because DDC/CI reliability varies wildly across monitors, docks
+// and KVMs. Every other module is a reasonable default-on.
+module_toggles! {
+    volume_mixer = true,
+    sys_monitor = true,
+    window_snap = true,
+    clipboard = true,
+    switcher = true,
+    capture = true,
+    wsl_monitor = false,
+    display_control = false,
 }
 
 /// The directory name used before the app was renamed to Mullion. Read once
@@ -174,6 +166,30 @@ pub fn save(settings: &Settings) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_covers_every_toggle_field() {
+        // The macro is the single source of truth; this pins that NAMES and
+        // the get/set arms cannot drift apart from each other.
+        let toggles = ModuleToggles::default();
+        for name in ModuleToggles::NAMES {
+            // Round-tripping through set/get proves this name has real arms
+            // in both, not just an entry in the list.
+            let mut probe = toggles.clone();
+            probe.set(name, true);
+            assert!(probe.get(name), "set/get disagree for {name}");
+            probe.set(name, false);
+            assert!(!probe.get(name), "set/get disagree for {name}");
+        }
+        assert_eq!(ModuleToggles::NAMES.len(), 8);
+    }
+
+    #[test]
+    fn unknown_module_names_are_inert() {
+        let mut toggles = ModuleToggles::default();
+        toggles.set("not_a_module", true);
+        assert!(!toggles.get("not_a_module"));
+    }
 
     #[test]
     fn defaults_match_opt_in_policy() {
