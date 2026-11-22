@@ -681,7 +681,8 @@ fn open_volume_mixer_window(
         mixer_window.on_set_hidden(move |process_name, hidden| {
             settings
                 .borrow_mut()
-                .set_volume_app_hidden(process_name.as_str(), hidden);
+                .volume_mixer
+                .set_hidden(process_name.as_str(), hidden);
             if let Err(e) = settings::save(&settings.borrow()) {
                 mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
             }
@@ -721,7 +722,7 @@ fn refresh_mixer_window(state: &MixerWindowState, registry: &ModuleRegistry, set
             volume: s.volume,
             muted: s.muted,
         };
-        if settings.is_volume_app_hidden(&s.process_name) {
+        if settings.volume_mixer.is_hidden(&s.process_name) {
             hidden.push(row);
         } else {
             visible.push(row);

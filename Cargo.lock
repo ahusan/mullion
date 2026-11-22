@@ -5841,6 +5841,8 @@ name = "volume_mixer"
 version = "0.1.0"
 dependencies = [
  "mullion-module-api",
+ "serde",
+ "toml 1.1.4+spec-1.1.0",
  "windows",
 ]
 

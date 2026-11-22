@@ -1,3 +1,5 @@
+mod settings;
+pub use settings::Settings;
 mod commands;
 mod model;
 

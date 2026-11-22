@@ -5,39 +5,38 @@ use std::path::PathBuf;
 #[serde(default)]
 pub struct Settings {
     pub modules: ModuleToggles,
-    /// Process names (e.g. "spotify.exe") hidden from the volume mixer
-    /// panel via its "hide this app" action - kept, not removed, so a
-    /// relaunched app stays hidden.
-    pub hidden_volume_apps: Vec<String>,
+    pub volume_mixer: volume_mixer::Settings,
+    pub clipboard: clipboard::Settings,
+    pub capture: capture::Settings,
+    pub sys_monitor: sys_monitor::Settings,
+    pub wsl_monitor: wsl_monitor::Settings,
     /// Stat keys (see `main.rs`'s `TRAY_READOUTS`) shown in the tray icon's
     /// hover tooltip, in the order the user enabled them.
     pub tray_readouts: Vec<String>,
+
+    /// Pre-move location of `volume_mixer.hidden_apps`. Read on load,
+    /// folded into the new section, and dropped on the next save - see
+    /// `parse`. Never read anywhere else.
+    #[serde(default, skip_serializing)]
+    hidden_volume_apps: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             modules: ModuleToggles::default(),
-            hidden_volume_apps: Vec::new(),
+            volume_mixer: volume_mixer::Settings::default(),
+            clipboard: clipboard::Settings::default(),
+            capture: capture::Settings::default(),
+            sys_monitor: sys_monitor::Settings::default(),
+            wsl_monitor: wsl_monitor::Settings::default(),
             tray_readouts: vec!["cpu".to_string(), "ram".to_string()],
+            hidden_volume_apps: Vec::new(),
         }
     }
 }
 
 impl Settings {
-    pub fn is_volume_app_hidden(&self, process_name: &str) -> bool {
-        self.hidden_volume_apps.iter().any(|p| p == process_name)
-    }
-
-    pub fn set_volume_app_hidden(&mut self, process_name: &str, hidden: bool) {
-        let already_hidden = self.is_volume_app_hidden(process_name);
-        if hidden && !already_hidden {
-            self.hidden_volume_apps.push(process_name.to_string());
-        } else if !hidden && already_hidden {
-            self.hidden_volume_apps.retain(|p| p != process_name);
-        }
-    }
-
     pub fn is_tray_readout_enabled(&self, key: &str) -> bool {
         self.tray_readouts.iter().any(|k| k == key)
     }
@@ -126,10 +125,24 @@ fn legacy_config_path() -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
+/// Parses config text and folds any pre-move keys into their new homes.
+///
+/// `skip_serializing` on the legacy field means the next `save` writes the
+/// new shape only, so this is a one-time event per install - but reading it
+/// has to keep working for as long as an un-upgraded config might exist.
+fn parse(contents: &str) -> Settings {
+    let mut settings: Settings = toml::from_str(contents).unwrap_or_default();
+    if settings.volume_mixer.hidden_apps.is_empty() && !settings.hidden_volume_apps.is_empty() {
+        settings.volume_mixer.hidden_apps = std::mem::take(&mut settings.hidden_volume_apps);
+    }
+    settings.hidden_volume_apps = Vec::new();
+    settings
+}
+
 pub fn load() -> Settings {
     let path = config_path();
     if let Ok(contents) = std::fs::read_to_string(&path) {
-        return toml::from_str(&contents).unwrap_or_default();
+        return parse(&contents);
     }
 
     // Nothing at the current path. Adopt a pre-rename config if one is
@@ -139,7 +152,7 @@ pub fn load() -> Settings {
     // nothing once the new path exists.
     if let Some(legacy) = legacy_config_path() {
         if let Ok(contents) = std::fs::read_to_string(&legacy) {
-            let settings: Settings = toml::from_str(&contents).unwrap_or_default();
+            let settings: Settings = parse(&contents);
             if let Err(e) = save(&settings) {
                 mullion_module_api::diagnostics::log(&format!(
                     "settings: could not migrate from {}: {e}",
@@ -166,6 +179,62 @@ pub fn save(settings: &Settings) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shape an installed config.toml has *before* this change, with
+    /// hidden_volume_apps at the top level. Parsing it must not lose the
+    /// list - under #[serde(default)] the naive move silently empties it.
+    #[test]
+    fn adopts_hidden_volume_apps_from_the_old_top_level_key() {
+        let old = r#"
+hidden_volume_apps = ["spotify.exe", "discord.exe"]
+tray_readouts = ["cpu"]
+
+[modules]
+volume_mixer = true
+sys_monitor = true
+window_snap = true
+clipboard = true
+switcher = true
+capture = true
+wsl_monitor = false
+display_control = false
+"#;
+        let settings = parse(old);
+        assert_eq!(
+            settings.volume_mixer.hidden_apps,
+            vec!["spotify.exe".to_string(), "discord.exe".to_string()],
+            "the pre-move hidden-app list must survive"
+        );
+        assert_eq!(settings.tray_readouts, vec!["cpu".to_string()]);
+    }
+
+    #[test]
+    fn the_new_shape_parses_without_the_legacy_key() {
+        let new = r#"
+tray_readouts = ["cpu"]
+
+[volume_mixer]
+hidden_apps = ["chrome.exe"]
+"#;
+        let settings = parse(new);
+        assert_eq!(settings.volume_mixer.hidden_apps, vec!["chrome.exe".to_string()]);
+    }
+
+    #[test]
+    fn an_explicit_new_section_wins_over_the_legacy_key() {
+        let both = r#"
+hidden_volume_apps = ["old.exe"]
+
+[volume_mixer]
+hidden_apps = ["new.exe"]
+"#;
+        let settings = parse(both);
+        assert_eq!(
+            settings.volume_mixer.hidden_apps,
+            vec!["new.exe".to_string()],
+            "a migrated config that is then edited must not be overwritten by its own leftover key"
+        );
+    }
 
     #[test]
     fn names_covers_every_toggle_field() {
@@ -210,20 +279,6 @@ mod tests {
         let serialized = toml::to_string_pretty(&settings).unwrap();
         let parsed: Settings = toml::from_str(&serialized).unwrap();
         assert!(parsed.modules.wsl_monitor);
-    }
-
-    #[test]
-    fn hidden_volume_apps_toggle_idempotently() {
-        let mut settings = Settings::default();
-        assert!(!settings.is_volume_app_hidden("spotify.exe"));
-
-        settings.set_volume_app_hidden("spotify.exe", true);
-        assert!(settings.is_volume_app_hidden("spotify.exe"));
-        settings.set_volume_app_hidden("spotify.exe", true);
-        assert_eq!(settings.hidden_volume_apps.len(), 1, "must not duplicate");
-
-        settings.set_volume_app_hidden("spotify.exe", false);
-        assert!(!settings.is_volume_app_hidden("spotify.exe"));
     }
 
     #[test]
