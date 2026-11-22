@@ -5,7 +5,7 @@ mod history;
 #[cfg(windows)]
 mod win32;
 
-pub use history::{display_text, preview, ClipboardHistory};
+pub use history::{display_text, preview, ClipboardHistory, Entry, EntryKind};
 
 use mullion_module_api::lock_or_recover;
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,7 @@ pub struct Clipboard {
 impl Clipboard {
     pub fn new(settings: Settings) -> Self {
         Self {
-            history: Arc::new(Mutex::new(ClipboardHistory::new(settings.capacity))),
+            history: Arc::new(Mutex::new(ClipboardHistory::new(settings.effective_capacity()))),
             #[cfg(windows)]
             listener: None,
             #[cfg(not(windows))]
@@ -43,7 +43,11 @@ impl Clipboard {
     pub fn history_snapshot(&self) -> Vec<String> {
         lock_or_recover(&self.history)
             .entries()
-            .map(str::to_owned)
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Text(text) => Some(text.clone()),
+                EntryKind::Image { .. } => None,
+            })
             .collect()
     }
 

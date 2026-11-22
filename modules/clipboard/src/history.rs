@@ -1,46 +1,161 @@
 use std::collections::VecDeque;
 
-/// Bounded, most-recent-first clipboard text history. Pure logic, no OS
-/// dependency, so it's testable on any host.
+/// What a history entry holds. An image's pixels live on disk as
+/// `<id>.png` (see `store`); only what the list and the limits need is here.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntryKind {
+    Text(String),
+    Image {
+        /// `image_codec::pixel_hash`: equal pictures, equal hash.
+        hash: u64,
+        width: u32,
+        height: u32,
+        /// Size of `<id>.png`, for the total image cap.
+        png_bytes: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub id: u64,
+    /// Unix seconds.
+    pub copied_at: u64,
+    pub kind: EntryKind,
+}
+
+impl Entry {
+    fn is_image(&self) -> bool {
+        matches!(self.kind, EntryKind::Image { .. })
+    }
+
+    fn png_bytes(&self) -> u64 {
+        match self.kind {
+            EntryKind::Image { png_bytes, .. } => png_bytes,
+            EntryKind::Text(_) => 0,
+        }
+    }
+
+    fn same_content(&self, other: &Entry) -> bool {
+        match (&self.kind, &other.kind) {
+            (EntryKind::Text(a), EntryKind::Text(b)) => a == b,
+            (EntryKind::Image { hash: a, .. }, EntryKind::Image { hash: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Image files together may take up to this much disk (500 MB); past it the
+/// oldest images go first.
+pub const IMAGE_BYTES_CAP: u64 = 524_288_000;
+
+/// Bounded, newest-first clipboard history of text and images. Pure logic,
+/// no OS dependency, so it's testable on any host.
 pub struct ClipboardHistory {
     capacity: usize,
-    entries: VecDeque<String>,
+    entries: VecDeque<Entry>,
+    generation: u64,
 }
 
 impl ClipboardHistory {
     pub fn new(capacity: usize) -> Self {
-        Self {
-            capacity,
-            entries: VecDeque::with_capacity(capacity),
-        }
+        Self::from_entries(capacity, Vec::new())
     }
 
-    /// Adds a newly-copied string to the front of the history. Ignores empty
-    /// text and immediate repeats (e.g. re-copying the same selection).
-    pub fn push(&mut self, text: String) {
-        if text.is_empty() || self.entries.front().is_some_and(|front| front == &text) {
-            return;
+    /// History loaded from disk, newest first. Trimmed to `capacity` if the
+    /// setting shrank since it was saved.
+    pub fn from_entries(capacity: usize, entries: Vec<Entry>) -> Self {
+        let mut entries: VecDeque<Entry> = entries.into();
+        entries.truncate(capacity);
+        Self { capacity, entries, generation: 0 }
+    }
+
+    /// Adds a new copy at the top. The same text, or the same picture,
+    /// copied again replaces its old entry rather than repeating. Returns
+    /// the ids of image entries that left the history (replaced, over the
+    /// count, or over `IMAGE_BYTES_CAP`), whose files the caller deletes.
+    pub fn push(&mut self, entry: Entry) -> Vec<u64> {
+        if matches!(&entry.kind, EntryKind::Text(text) if text.is_empty()) {
+            return Vec::new();
         }
-        self.entries.push_front(text);
+        let mut gone = Vec::new();
+        if let Some(at) = self.entries.iter().position(|e| e.same_content(&entry)) {
+            if let Some(old) = self.entries.remove(at) {
+                if old.is_image() {
+                    gone.push(old.id);
+                }
+            }
+        }
+        self.entries.push_front(entry);
         while self.entries.len() > self.capacity {
-            self.entries.pop_back();
+            if let Some(old) = self.entries.pop_back() {
+                if old.is_image() {
+                    gone.push(old.id);
+                }
+            }
         }
+        while self.entries.iter().map(Entry::png_bytes).sum::<u64>() > IMAGE_BYTES_CAP {
+            let Some(oldest) = self.entries.iter().rposition(Entry::is_image) else { break };
+            if let Some(old) = self.entries.remove(oldest) {
+                gone.push(old.id);
+            }
+        }
+        self.generation += 1;
+        gone
     }
 
-    pub fn entries(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(String::as_str)
+    /// Moves entry `id` to the top, as copied at `now`. False if it's gone.
+    pub fn promote(&mut self, id: u64, now: u64) -> bool {
+        let Some(at) = self.entries.iter().position(|e| e.id == id) else {
+            return false;
+        };
+        if let Some(mut entry) = self.entries.remove(at) {
+            entry.copied_at = now;
+            self.entries.push_front(entry);
+        }
+        self.generation += 1;
+        true
     }
 
-    pub fn len(&self) -> usize {
-        self.entries.len()
+    pub fn entries(&self) -> &VecDeque<Entry> {
+        &self.entries
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+    pub fn get(&self, id: u64) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.id == id)
     }
 
-    pub fn clear(&mut self) {
+    /// Text entries containing `query`, ignoring case. An empty query
+    /// returns everything, images included.
+    pub fn search(&self, query: &str) -> Vec<&Entry> {
+        if query.is_empty() {
+            return self.entries.iter().collect();
+        }
+        let query = query.to_lowercase();
+        self.entries
+            .iter()
+            .filter(|e| matches!(&e.kind, EntryKind::Text(text) if text.to_lowercase().contains(&query)))
+            .collect()
+    }
+
+    /// Empties the history; returns the image ids whose files to delete.
+    pub fn clear(&mut self) -> Vec<u64> {
+        let images = self.entries.iter().filter(|e| e.is_image()).map(|e| e.id).collect();
         self.entries.clear();
+        self.generation += 1;
+        images
+    }
+
+    /// Changes on every change to the entries, so a reader can skip
+    /// rebuilding what it showed last time.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// A fresh id: `now_millis`, or one past the newest id if the clock
+    /// hasn't moved on (two copies in the same millisecond, a clock change).
+    pub fn next_id(&self, now_millis: u64) -> u64 {
+        let highest = self.entries.iter().map(|e| e.id).max();
+        highest.map_or(now_millis, |h| now_millis.max(h + 1))
     }
 }
 
@@ -74,48 +189,121 @@ pub fn display_text(text: &str, max_chars: usize) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn newest_entry_comes_first() {
-        let mut history = ClipboardHistory::new(10);
-        history.push("first".into());
-        history.push("second".into());
-        assert_eq!(
-            history.entries().collect::<Vec<_>>(),
-            vec!["second", "first"]
-        );
+    fn text(id: u64, s: &str) -> Entry {
+        Entry { id, copied_at: id, kind: EntryKind::Text(s.into()) }
+    }
+
+    fn image(id: u64, hash: u64, png_bytes: u64) -> Entry {
+        Entry { id, copied_at: id, kind: EntryKind::Image { hash, width: 4, height: 3, png_bytes } }
+    }
+
+    fn ids(history: &ClipboardHistory) -> Vec<u64> {
+        history.entries().iter().map(|e| e.id).collect()
     }
 
     #[test]
-    fn ignores_empty_text() {
+    fn duplicate_text_moves_to_the_top() {
         let mut history = ClipboardHistory::new(10);
-        history.push(String::new());
-        assert!(history.is_empty());
+        history.push(text(1, "a"));
+        history.push(text(2, "b"));
+        history.push(text(3, "a"));
+        assert_eq!(ids(&history), vec![3, 2]);
     }
 
     #[test]
-    fn ignores_immediate_repeat() {
+    fn duplicate_image_matches_by_hash() {
         let mut history = ClipboardHistory::new(10);
-        history.push("same".into());
-        history.push("same".into());
-        assert_eq!(history.len(), 1);
+        history.push(image(1, 77, 10));
+        let evicted = history.push(image(2, 77, 10));
+        assert_eq!(ids(&history), vec![2]);
+        // The replaced entry's files are the caller's to delete.
+        assert_eq!(evicted, vec![1]);
     }
 
     #[test]
-    fn evicts_oldest_beyond_capacity() {
+    fn push_evicts_beyond_capacity_and_returns_image_ids() {
         let mut history = ClipboardHistory::new(2);
-        history.push("a".into());
-        history.push("b".into());
-        history.push("c".into());
-        assert_eq!(history.entries().collect::<Vec<_>>(), vec!["c", "b"]);
+        history.push(image(1, 9, 10));
+        history.push(text(2, "a"));
+        assert_eq!(history.push(text(3, "b")), vec![1]);
+        assert_eq!(ids(&history), vec![3, 2]);
     }
 
     #[test]
-    fn clear_empties_the_history() {
+    fn image_bytes_cap_evicts_oldest_images_first() {
         let mut history = ClipboardHistory::new(10);
-        history.push("a".into());
-        history.push("b".into());
+        history.push(image(1, 1, IMAGE_BYTES_CAP / 2));
+        history.push(text(2, "keep me"));
+        history.push(image(3, 3, IMAGE_BYTES_CAP / 2));
+        assert_eq!(history.push(image(4, 4, IMAGE_BYTES_CAP / 2)), vec![1]);
+        assert_eq!(ids(&history), vec![4, 3, 2]);
+    }
+
+    #[test]
+    fn promote_moves_an_entry_to_the_top_without_duplicating() {
+        let mut history = ClipboardHistory::new(10);
+        history.push(text(1, "a"));
+        history.push(text(2, "b"));
+        assert!(history.promote(1, 99));
+        assert_eq!(ids(&history), vec![1, 2]);
+        assert_eq!(history.get(1).unwrap().copied_at, 99);
+        assert!(!history.promote(42, 100));
+    }
+
+    #[test]
+    fn search_is_case_insensitive_and_skips_images() {
+        let mut history = ClipboardHistory::new(10);
+        history.push(text(1, "Hello World"));
+        history.push(image(2, 5, 10));
+        let found: Vec<u64> = history.search("world").iter().map(|e| e.id).collect();
+        assert_eq!(found, vec![1]);
+        assert_eq!(history.search("").len(), 2);
+    }
+
+    #[test]
+    fn clear_returns_every_image_id() {
+        let mut history = ClipboardHistory::new(10);
+        history.push(image(1, 1, 10));
+        history.push(text(2, "a"));
+        history.push(image(3, 3, 10));
+        let mut cleared = history.clear();
+        cleared.sort();
+        assert_eq!(cleared, vec![1, 3]);
+        assert!(history.entries().is_empty());
+    }
+
+    #[test]
+    fn generation_bumps_on_every_change() {
+        let mut history = ClipboardHistory::new(10);
+        let g0 = history.generation();
+        history.push(text(1, "a"));
+        let g1 = history.generation();
+        assert!(g1 > g0);
+        history.promote(1, 5);
+        let g2 = history.generation();
+        assert!(g2 > g1);
+        history.promote(99, 5);
+        assert_eq!(history.generation(), g2, "a no-op promote changes nothing");
         history.clear();
-        assert!(history.is_empty());
+        assert!(history.generation() > g2);
+    }
+
+    #[test]
+    fn empty_text_is_ignored() {
+        let mut history = ClipboardHistory::new(10);
+        let g = history.generation();
+        assert!(history.push(text(1, "")).is_empty());
+        assert!(history.entries().is_empty());
+        assert_eq!(history.generation(), g);
+    }
+
+    #[test]
+    fn next_id_is_above_every_existing_id() {
+        let mut history = ClipboardHistory::new(10);
+        assert_eq!(history.next_id(500), 500);
+        history.push(text(500, "a"));
+        assert_eq!(history.next_id(500), 501);
+        assert_eq!(history.next_id(900), 900);
     }
 
     #[test]

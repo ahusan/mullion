@@ -5,14 +5,25 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// How many clips to keep. Bounded because the history lives in memory
-    /// and every entry is an unbounded-length `String`.
+    /// How many clips to keep, text and images together.
     pub capacity: usize,
+}
+
+impl Settings {
+    /// `capacity`, except that 50 - the old default, which every saved
+    /// config carries - now means the new default of 200.
+    pub fn effective_capacity(&self) -> usize {
+        if self.capacity == 50 {
+            Settings::default().capacity
+        } else {
+            self.capacity
+        }
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { capacity: 50 }
+        Self { capacity: 200 }
     }
 }
 
@@ -21,8 +32,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_capacity_matches_the_previous_constant() {
-        assert_eq!(Settings::default().capacity, 50);
+    fn old_default_of_50_reads_as_200() {
+        assert_eq!(Settings::default().capacity, 200);
+        assert_eq!(Settings { capacity: 50 }.effective_capacity(), 200);
+        assert_eq!(Settings { capacity: 120 }.effective_capacity(), 120);
     }
 
     #[test]

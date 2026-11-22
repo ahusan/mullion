@@ -135,7 +135,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             eprintln!("clipboard: captured {} chars", text.chars().count());
             HISTORY.with(|cell| {
                 if let Some(history) = cell.borrow().as_ref() {
-                    lock_or_recover(history).push(text);
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default();
+                    let mut history = lock_or_recover(history);
+                    let id = history.next_id(now.as_millis() as u64);
+                    history.push(crate::Entry {
+                        id,
+                        copied_at: now.as_secs(),
+                        kind: crate::EntryKind::Text(text),
+                    });
                 }
             });
         }
