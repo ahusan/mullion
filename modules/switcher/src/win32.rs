@@ -14,10 +14,11 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{GetStockObject, DKGRAY_BRUSH, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 #[cfg(debug_assertions)]
 use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
     GetForegroundWindow, GetMessageW, GetShellWindow, GetSystemMetrics, GetWindow,
@@ -411,6 +412,16 @@ unsafe fn is_switchable(hwnd: HWND) -> bool {
     if !IsWindowVisible(hwnd).as_bool() {
         return false;
     }
+    // Mullion's own windows are skipped, and before any title call: reading
+    // the title of a window on Mullion's UI thread sends that thread a
+    // message, and the UI thread may be blocked in `spawn` or `stop` waiting
+    // for this one - a deadlock that hung the app when the switcher was
+    // turned on from Settings.
+    let mut owner_pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut owner_pid));
+    if owner_pid == GetCurrentProcessId() {
+        return false;
+    }
     if GetWindowTextLengthW(hwnd) == 0 {
         return false;
     }
@@ -419,4 +430,40 @@ unsafe fn is_switchable(hwnd: HWND) -> bool {
         return false;
     }
     GetWindow(hwnd, GW_OWNER).is_err()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+
+    /// Turning the switcher on from Settings hung Mullion: the worker read
+    /// the title of the open Settings window, which sends a message to the
+    /// UI thread - the thread blocked in `spawn` waiting for that worker.
+    #[test]
+    fn mullions_own_windows_are_never_switchable() {
+        unsafe {
+            let own = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("Mullion Settings"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                0,
+                0,
+                200,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("create a test window");
+            let switchable = is_switchable(own);
+            let _ = DestroyWindow(own);
+            assert!(!switchable, "a window this process owns must be skipped before any title call");
+        }
+    }
 }
