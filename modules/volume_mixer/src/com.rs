@@ -100,7 +100,7 @@ impl Device {
                 muted,
             ));
         }
-        Ok(result)
+        Ok(crate::model::group_by_process(result))
     }
 
     pub unsafe fn set_master_volume(&self, level: f32) -> windows::core::Result<()> {
@@ -120,20 +120,36 @@ impl Device {
         self.with_session_volume(pid, |v| v.SetMute(muted, std::ptr::null()))
     }
 
+    /// Applies `apply` to every session of the executable `pid` belongs
+    /// to, matching `sessions()`'s grouping - a row stands for the whole app,
+    /// so moving its slider must move all of the app's sessions.
     unsafe fn with_session_volume<F>(&self, pid: u32, apply: F) -> windows::core::Result<()>
     where
-        F: FnOnce(&ISimpleAudioVolume) -> windows::core::Result<()>,
+        F: Fn(&ISimpleAudioVolume) -> windows::core::Result<()>,
     {
+        let target = process_file_name(pid, process_image_path(pid).as_deref());
         let sessions = self.manager.GetSessionEnumerator()?;
         let count = sessions.GetCount()?;
+        let mut applied = false;
 
         for i in 0..count {
             let control = sessions.GetSession(i)?;
             let control2: IAudioSessionControl2 = control.cast()?;
-            if control2.GetProcessId()? == pid {
-                let volume_control: ISimpleAudioVolume = control.cast()?;
-                return apply(&volume_control);
+            let session_pid = control2.GetProcessId()?;
+            if session_pid == 0 {
+                continue;
             }
+            let same_app = session_pid == pid
+                || process_file_name(session_pid, process_image_path(session_pid).as_deref())
+                    == target;
+            if same_app {
+                let volume_control: ISimpleAudioVolume = control.cast()?;
+                apply(&volume_control)?;
+                applied = true;
+            }
+        }
+        if applied {
+            return Ok(());
         }
         Err(windows::core::Error::from_hresult(
             windows::core::HRESULT::from_win32(windows::Win32::Foundation::ERROR_NOT_FOUND.0),

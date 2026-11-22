@@ -49,6 +49,30 @@ pub fn display_name_from_process(process_name: &str) -> String {
         .to_string()
 }
 
+/// Folds sessions from the same executable into one row: Windows hands
+/// Chrome or Discord several sessions, but the user wants one slider per app.
+/// The row keeps the group's lowest pid as its key (stable across polls
+/// whatever the enumeration order), the loudest volume (what is actually
+/// heard), and is muted only if every session is. Writes to that pid go to
+/// the whole group - see `Device::with_session_volume`.
+pub fn group_by_process(sessions: Vec<AudioSession>) -> Vec<AudioSession> {
+    let mut grouped: Vec<AudioSession> = Vec::new();
+    for session in sessions {
+        match grouped
+            .iter_mut()
+            .find(|g| g.process_name == session.process_name)
+        {
+            Some(group) => {
+                group.pid = group.pid.min(session.pid);
+                group.volume = group.volume.max(session.volume);
+                group.muted &= session.muted;
+            }
+            None => grouped.push(session),
+        }
+    }
+    grouped
+}
+
 pub fn clamp_volume(level: f32) -> f32 {
     level.clamp(0.0, 1.0)
 }
@@ -104,5 +128,35 @@ mod tests {
             false,
         );
         assert_eq!(session.display_name, "chrome");
+    }
+
+    fn session(pid: u32, name: &str, volume: f32, muted: bool) -> AudioSession {
+        AudioSession::new(pid, name.to_string(), None, volume, muted)
+    }
+
+    #[test]
+    fn groups_an_apps_sessions_into_one_row() {
+        // Chrome and Discord open several sessions; one slider per app is
+        // what the user means, keyed by the lowest pid so the row is stable
+        // however Windows orders the enumeration.
+        let grouped = group_by_process(vec![
+            session(30, "chrome.exe", 0.5, true),
+            session(10, "spotify.exe", 0.8, false),
+            session(20, "chrome.exe", 0.7, true),
+        ]);
+        assert_eq!(grouped.len(), 2);
+        let chrome = grouped.iter().find(|s| s.process_name == "chrome.exe").unwrap();
+        assert_eq!(chrome.pid, 20);
+        assert_eq!(chrome.volume, 0.7, "the loudest session is what the user hears");
+        assert!(chrome.muted);
+    }
+
+    #[test]
+    fn a_group_is_muted_only_if_every_session_is() {
+        let grouped = group_by_process(vec![
+            session(1, "discord.exe", 1.0, true),
+            session(2, "discord.exe", 1.0, false),
+        ]);
+        assert!(!grouped[0].muted);
     }
 }
