@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 const INDEX: &str = "history.toml";
-const THUMB_WIDTH: u32 = 320;
+const THUMB_MAX: u32 = 320;
 
 pub struct Store {
     dir: PathBuf,
@@ -139,7 +139,12 @@ impl Store {
 
     /// Removes every `<digits>.png` and `<digits>.thumb.png` in the store,
     /// and nothing else.
-    pub fn delete_all_images(&self) {
+    /// Every image, plus a set-aside corrupt index and a half-written
+    /// save: Clear means no copy is left on disk.
+    pub fn delete_all_files(&self) {
+        for leftover in ["history.toml.bad", "history.toml.tmp"] {
+            let _ = std::fs::remove_file(self.dir.join(leftover));
+        }
         let Ok(dir) = std::fs::read_dir(&self.dir) else { return };
         for file in dir.flatten() {
             if is_image_file_name(&file.file_name().to_string_lossy()) {
@@ -154,14 +159,15 @@ fn is_image_file_name(name: &str) -> bool {
     stem.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// At most 320 px wide, aspect kept; smaller images are left as they are.
+/// Fits a 320 px box, aspect kept; smaller images are left as they are.
 pub fn thumbnail(image: &image::RgbaImage) -> image::RgbaImage {
     let (width, height) = image.dimensions();
-    if width <= THUMB_WIDTH {
+    if width <= THUMB_MAX && height <= THUMB_MAX {
         return image.clone();
     }
-    let thumb_height = ((height as u64 * THUMB_WIDTH as u64) / width as u64).max(1) as u32;
-    image::imageops::resize(image, THUMB_WIDTH, thumb_height, image::imageops::FilterType::Triangle)
+    let long = width.max(height) as u64;
+    let fit = |side: u32| ((side as u64 * THUMB_MAX as u64) / long).max(1) as u32;
+    image::imageops::resize(image, fit(width), fit(height), image::imageops::FilterType::Triangle)
 }
 
 
@@ -180,6 +186,24 @@ mod tests {
 
     fn picture(w: u32, h: u32) -> image::RgbaImage {
         image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([x as u8, y as u8, 7, 255]))
+    }
+
+    #[test]
+    fn thumbnails_fit_a_320_box() {
+        let tall = thumbnail(&picture(300, 2000));
+        assert!(tall.width() <= 320 && tall.height() <= 320, "{:?}", tall.dimensions());
+        assert_eq!(thumbnail(&picture(640, 400)).dimensions(), (320, 200));
+        assert_eq!(thumbnail(&picture(100, 50)).dimensions(), (100, 50));
+    }
+
+    #[test]
+    fn clearing_files_removes_index_leftovers() {
+        let (store, dir) = temp_store("leftovers");
+        std::fs::write(dir.join("history.toml.bad"), "old copies").unwrap();
+        std::fs::write(dir.join("history.toml.tmp"), "half a save").unwrap();
+        store.delete_all_files();
+        assert!(!dir.join("history.toml.bad").exists());
+        assert!(!dir.join("history.toml.tmp").exists());
     }
 
     #[test]
@@ -234,7 +258,7 @@ mod tests {
         let outside = dir.parent().unwrap().join(format!("mullion-outside-{}.png", std::process::id()));
         std::fs::write(&outside, b"x").unwrap();
 
-        store.delete_all_images();
+        store.delete_all_files();
 
         assert!(!store.image_path(5).exists());
         assert!(!store.thumb_path(5).exists());

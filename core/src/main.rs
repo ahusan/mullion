@@ -28,6 +28,9 @@ struct DashboardModels {
     clips_built: Rc<RefCell<Option<(u64, String, Instant)>>>,
     /// The image entries, two to a row, for the Screenshots tab.
     shots: Rc<slint::VecModel<ShotPair>>,
+    /// Decoded thumbnails by entry id: Slint's own cache holds ~20, so
+    /// without this every rebuild re-reads up to 200 PNGs.
+    thumbs: Rc<RefCell<std::collections::HashMap<u64, slint::Image>>>,
     tabs: Rc<slint::VecModel<TabItem>>,
 }
 
@@ -888,25 +891,27 @@ fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &Modul
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let row = |e: &clipboard::EntryView| ClipRow {
+    let all = clipboard.search("");
+    let mut thumbs = models.thumbs.borrow_mut();
+    thumbs.retain(|id, _| all.iter().any(|e| e.id == *id));
+    let mut row = |e: &clipboard::EntryView| ClipRow {
         id: e.id.to_string().into(),
         is_image: e.text.is_none(),
         text: e.text.as_deref().map(|t| clipboard::preview(t, 160)).unwrap_or_default().into(),
-        thumb: e.thumb.as_deref().and_then(|p| slint::Image::load_from_path(p).ok()).unwrap_or_default(),
+        thumb: e.thumb.as_deref().map(|p| cached_thumb(&mut thumbs, e.id, p)).unwrap_or_default(),
         size: if e.text.is_none() { format!("{}\u{d7}{}", e.width, e.height) } else { String::new() }.into(),
         age: clipboard::relative_time(now, e.copied_at).into(),
     };
-    let all = clipboard.search("");
     window.set_clipboard_count(all.len() as i32);
     let rows: Vec<ClipRow> = if query.is_empty() {
-        all.iter().map(row).collect()
+        all.iter().map(&mut row).collect()
     } else {
-        clipboard.search(&query).iter().map(row).collect()
+        clipboard.search(&query).iter().map(&mut row).collect()
     };
     sync_ordered_rows(&models.clips, rows, |r| r.id.clone());
 
     // Screenshots: every image, newest first, two to a row.
-    let images: Vec<ClipRow> = all.iter().filter(|e| e.text.is_none()).map(row).collect();
+    let images: Vec<ClipRow> = all.iter().filter(|e| e.text.is_none()).map(&mut row).collect();
     let shots: Vec<ShotPair> = images
         .chunks(2)
         .map(|pair| ShotPair {
@@ -916,6 +921,24 @@ fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &Modul
         })
         .collect();
     sync_ordered_rows(&models.shots, shots, |p| (p.left.id.clone(), p.right.id.clone()));
+}
+
+/// The decoded thumbnail for entry `id`, read from `path` only the first
+/// time. A failed read isn't cached, so a thumb still being written shows
+/// on the next rebuild.
+fn cached_thumb(
+    cache: &mut std::collections::HashMap<u64, slint::Image>,
+    id: u64,
+    path: &std::path::Path,
+) -> slint::Image {
+    if let Some(image) = cache.get(&id) {
+        return image.clone();
+    }
+    let Ok(image) = slint::Image::load_from_path(path) else {
+        return slint::Image::default();
+    };
+    cache.insert(id, image.clone());
+    image
 }
 
 /// Like `sync_rows`, but the model ends in `new_rows`' order: in place
@@ -1370,6 +1393,14 @@ fn description(id: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cached_thumbnail_is_not_read_again() {
+        let image = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(4, 3));
+        let mut cache = std::collections::HashMap::from([(1, image)]);
+        let thumb = cached_thumb(&mut cache, 1, std::path::Path::new("missing.thumb.png"));
+        assert_eq!((thumb.size().width, thumb.size().height), (4, 3));
+    }
 
     #[test]
     fn ordered_sync_puts_a_new_row_first() {

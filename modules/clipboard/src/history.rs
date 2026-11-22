@@ -180,10 +180,11 @@ pub const PRIVACY_FORMATS: [&str; 3] = [
 
 /// True when a copy must not be recorded at all. `formats` holds the
 /// privacy formats present on the clipboard, with the DWORD value for
-/// `CanIncludeInClipboardHistory` (0 means "don't").
+/// `CanIncludeInClipboardHistory` (0 means "don't"). A flag we couldn't
+/// read counts as "don't": privacy fails closed.
 pub fn is_private(formats: &[(&str, Option<u32>)]) -> bool {
     formats.iter().any(|&(name, value)| match name {
-        "CanIncludeInClipboardHistory" => value == Some(0),
+        "CanIncludeInClipboardHistory" => value.is_none_or(|v| v == 0),
         _ => PRIVACY_FORMATS.contains(&name),
     })
 }
@@ -191,14 +192,23 @@ pub fn is_private(formats: &[(&str, Option<u32>)]) -> bool {
 /// A single-line, length-capped preview of a clipboard entry - collapses
 /// every run of whitespace (including embedded newlines) into a single
 /// space, so a many-line paste can't blow out a fixed-height list row.
+///
+/// Walks only as far as it shows, so a 50 MB log costs what 160 chars do.
 pub fn preview(text: &str, max_chars: usize) -> String {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() > max_chars {
-        let truncated: String = collapsed.chars().take(max_chars).collect();
-        format!("{truncated}\u{2026}")
-    } else {
-        collapsed
+    let mut out = String::new();
+    let mut count = 0;
+    for (i, word) in text.split_whitespace().enumerate() {
+        let separator = if i == 0 { "" } else { " " };
+        for ch in separator.chars().chain(word.chars()) {
+            if count == max_chars {
+                out.push('\u{2026}');
+                return out;
+            }
+            out.push(ch);
+            count += 1;
+        }
     }
+    out
 }
 
 #[cfg(test)]
@@ -330,6 +340,11 @@ mod tests {
         assert!(!is_private(&[("CanIncludeInClipboardHistory", Some(1))]));
         assert!(!is_private(&[("PNG", None)]));
         assert!(!is_private(&[]));
+    }
+
+    #[test]
+    fn an_unreadable_history_flag_counts_as_private() {
+        assert!(is_private(&[("CanIncludeInClipboardHistory", None)]));
     }
 
     #[test]

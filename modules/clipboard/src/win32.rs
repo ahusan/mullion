@@ -219,7 +219,7 @@ fn clear_everything(listener: &Listener) {
         shared.pending = None;
     }
     persist(listener, &[]);
-    listener.store.delete_all_images();
+    listener.store.delete_all_files();
 }
 
 fn registered(name: &str) -> u32 {
