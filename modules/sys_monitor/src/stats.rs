@@ -11,11 +11,11 @@ pub struct SystemStats {
     pub disk: DiskStats,
 }
 
-/// GPU utilization + temperature via NVML - NVIDIA-only, since neither has
-/// a vendor-neutral public Windows API (AMD's equivalent is ADL, a separate
-/// SDK with no polished Rust binding). `available` is false on a
-/// non-NVIDIA machine, an NVIDIA machine with a very old driver, or any
-/// other NVML init failure - never a startup error for the module.
+/// GPU load and temperature for any vendor: load from the PDH GPU Engine
+/// counters, temperature from WDDM (`adapter_temp`), with NVML filling in
+/// where Windows has neither. `available` is false only when no source has
+/// a load reading; `temp_c` is 0 when none has a temperature - never a
+/// startup error for the module.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct GpuStats {
     pub available: bool,

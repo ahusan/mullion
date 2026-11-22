@@ -169,6 +169,7 @@ unsafe fn run(
         }
     };
     let gpu_source = GpuSource::open();
+    let adapter_temps = crate::adapter_temp::AdapterTemps::open();
     lock_or_recover(&state).adapter_kind = read_adapter_kind();
     let _ = ready_tx.send(Ok(()));
 
@@ -180,14 +181,18 @@ unsafe fn run(
                 let (ram_used_bytes, ram_total_bytes, ram_percent) =
                     read_ram().unwrap_or((0, 0, 0.0));
 
-                // PDH for load on any vendor; NVML only adds temperature
-                // (0 = unknown) and stands in for load where PDH lacks it.
+                // Load from PDH and temperature from WDDM, both for any
+                // vendor; NVML stands in for either where Windows has none
+                // (temp_c 0 = unknown).
                 let nvml = gpu_source.as_ref().and_then(GpuSource::sample);
                 let pdh_percent = counters.gpu_percent();
                 let gpu = GpuStats {
                     available: pdh_percent.is_some() || nvml.is_some(),
                     percent: pdh_percent.or(nvml.map(|(percent, _)| percent)).unwrap_or(0.0),
-                    temp_c: nvml.map(|(_, temp_c)| temp_c).unwrap_or(0.0),
+                    temp_c: adapter_temps
+                        .read()
+                        .or(nvml.map(|(_, temp_c)| temp_c))
+                        .unwrap_or(0.0),
                 };
 
                 #[cfg(debug_assertions)]

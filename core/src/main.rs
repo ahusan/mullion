@@ -1347,7 +1347,7 @@ fn description(id: &str) -> &'static str {
     match id {
         "clipboard" => "Keeps a history of copied text you can click to paste again.",
         "volume_mixer" => "Master volume and every app's own volume and mute, right in the panel.",
-        "sys_monitor" => "Live CPU, RAM, disk, network, and NVIDIA GPU usage.",
+        "sys_monitor" => "Live CPU, RAM, GPU, network, and disk usage, on any GPU.",
         "window_snap" => "Snap the focused window to a screen half with a hotkey.",
         "switcher" => "Cycle recently used windows with a hotkey.",
         "capture" => "Capture the primary monitor to a PNG with a hotkey or a button.",

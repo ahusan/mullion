@@ -4,6 +4,8 @@ mod history;
 mod stats;
 
 #[cfg(windows)]
+mod adapter_temp;
+#[cfg(windows)]
 mod gpu;
 #[cfg(windows)]
 mod pdh;
