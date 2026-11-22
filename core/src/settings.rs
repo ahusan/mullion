@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -132,19 +132,39 @@ fn legacy_config_path() -> Option<PathBuf> {
 /// `skip_serializing` on the legacy field means the next `save` writes the
 /// new shape only, so this is a one-time event per install - but reading it
 /// has to keep working for as long as an un-upgraded config might exist.
-fn parse(contents: &str) -> Settings {
-    let mut settings: Settings = toml::from_str(contents).unwrap_or_default();
+fn parse(contents: &str) -> Result<Settings, toml::de::Error> {
+    let mut settings: Settings = toml::from_str(contents)?;
     if settings.volume_mixer.hidden_apps.is_empty() && !settings.hidden_volume_apps.is_empty() {
         settings.volume_mixer.hidden_apps = std::mem::take(&mut settings.hidden_volume_apps);
     }
     settings.hidden_volume_apps = Vec::new();
-    settings
+    Ok(settings)
+}
+
+/// Reads and parses one config file; `None` if it can't be read. A file
+/// that doesn't parse yields defaults - but the next `save` would then write
+/// those over the user's file, so it is copied to `config.toml.bad` first
+/// and the error logged: a hand-edit typo costs a restart, not the config.
+fn load_file(path: &Path) -> Option<Settings> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    Some(parse(&contents).unwrap_or_else(|e| {
+        let backup = path.with_extension("toml.bad");
+        let copied = std::fs::copy(path, &backup);
+        mullion_module_api::diagnostics::log(&format!(
+            "settings: {} does not parse, using defaults (original {}): {e}",
+            path.display(),
+            match copied {
+                Ok(_) => format!("kept at {}", backup.display()),
+                Err(copy_error) => format!("could not be backed up: {copy_error}"),
+            }
+        ));
+        Settings::default()
+    }))
 }
 
 pub fn load() -> Settings {
-    let path = config_path();
-    if let Ok(contents) = std::fs::read_to_string(&path) {
-        return parse(&contents);
+    if let Some(settings) = load_file(&config_path()) {
+        return settings;
     }
 
     // Nothing at the current path. Adopt a pre-rename config if one is
@@ -153,8 +173,7 @@ pub fn load() -> Settings {
     // if the user downgrades, it still works, and a stale copy costs
     // nothing once the new path exists.
     if let Some(legacy) = legacy_config_path() {
-        if let Ok(contents) = std::fs::read_to_string(&legacy) {
-            let settings: Settings = parse(&contents);
+        if let Some(settings) = load_file(&legacy) {
             if let Err(e) = save(&settings) {
                 mullion_module_api::diagnostics::log(&format!(
                     "settings: could not migrate from {}: {e}",
@@ -201,7 +220,7 @@ capture = true
 wsl_monitor = false
 display_control = false
 "#;
-        let settings = parse(old);
+        let settings = parse(old).unwrap();
         assert_eq!(
             settings.volume_mixer.hidden_apps,
             vec!["spotify.exe".to_string(), "discord.exe".to_string()],
@@ -218,7 +237,7 @@ tray_readouts = ["cpu"]
 [volume_mixer]
 hidden_apps = ["chrome.exe"]
 "#;
-        let settings = parse(new);
+        let settings = parse(new).unwrap();
         assert_eq!(settings.volume_mixer.hidden_apps, vec!["chrome.exe".to_string()]);
     }
 
@@ -230,7 +249,7 @@ hidden_volume_apps = ["old.exe"]
 [volume_mixer]
 hidden_apps = ["new.exe"]
 "#;
-        let settings = parse(both);
+        let settings = parse(both).unwrap();
         assert_eq!(
             settings.volume_mixer.hidden_apps,
             vec!["new.exe".to_string()],
@@ -305,5 +324,44 @@ hidden_apps = ["new.exe"]
 
         settings.set_tray_readout_enabled("cpu", false);
         assert!(!settings.is_tray_readout_enabled("cpu"));
+    }
+
+    /// `[hotkeys]` then `capture.screen = ".."` without quotes is the
+    /// likeliest hand-edit: TOML reads the dotted key as a nested table.
+    #[test]
+    fn unquoted_dotted_hotkey_keys_still_bind() {
+        let settings = parse("[hotkeys]\ncapture.screen = \"Ctrl+Shift+4\"\n").unwrap();
+        assert_eq!(
+            settings.hotkeys.get("capture.screen").unwrap().to_string(),
+            "Ctrl+Shift+4"
+        );
+    }
+
+    #[test]
+    fn a_non_string_hotkey_costs_only_that_entry() {
+        let settings = parse(
+            "[modules]\nwsl_monitor = true\n\n[hotkeys]\n\"capture.screen\" = 4\n\"switcher.next\" = \"Ctrl+Shift+Tab\"\n",
+        )
+        .unwrap();
+        assert!(settings.modules.wsl_monitor, "the rest of the file must survive");
+        assert_eq!(settings.hotkeys.get("capture.screen").unwrap().to_string(), "Ctrl+Alt+Win+C");
+        assert_eq!(settings.hotkeys.get("switcher.next").unwrap().to_string(), "Ctrl+Shift+Tab");
+    }
+
+    /// A file that does not parse falls back to defaults, and the next save
+    /// would overwrite it - so the original must be kept beside it first.
+    #[test]
+    fn an_unparseable_file_is_backed_up_before_defaults_are_used() {
+        let dir = std::env::temp_dir().join(format!("mullion-bad-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let original = "[modules]\nwsl_monitor = true\n\n[sys_monitor]\npoll_interval_secs = 2.5\n";
+        std::fs::write(&path, original).unwrap();
+
+        let settings = load_file(&path).unwrap();
+
+        assert!(!settings.modules.wsl_monitor, "defaults are used");
+        assert_eq!(std::fs::read_to_string(dir.join("config.toml.bad")).unwrap(), original);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

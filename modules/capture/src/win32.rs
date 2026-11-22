@@ -34,9 +34,11 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct CaptureHandle {
     output_dir: PathBuf,
     last_path: Arc<Mutex<Option<PathBuf>>>,
-    // Never read directly - keeping it alive is what keeps the hotkey registered.
+    // Never read directly - keeping it alive is what keeps the hotkey
+    // registered. `None` when the chord was taken: the hotkey is lost, but
+    // "Capture now" still works.
     #[allow(dead_code)]
-    hotkey: HotkeyHandle,
+    hotkey: Option<HotkeyHandle>,
 }
 
 impl CaptureHandle {
@@ -68,9 +70,14 @@ pub fn spawn(
     let hotkey = {
         let output_dir = output_dir.clone();
         let last_path = last_path.clone();
-        hotkeys.register(binding.modifiers, binding.vkey, move || {
-            spawn_capture(output_dir.clone(), last_path.clone());
-        })?
+        hotkeys
+            .register(binding.modifiers, binding.vkey, move || {
+                spawn_capture(output_dir.clone(), last_path.clone());
+            })
+            .map_err(|e| {
+                mullion_module_api::diagnostics::log(&format!("capture: {binding} unbound: {}", e.0))
+            })
+            .ok()
     };
     Ok(CaptureHandle {
         output_dir,

@@ -120,3 +120,23 @@ impl Module for Capture {
         self.running
     }
 }
+
+#[cfg(all(test, windows))]
+mod hotkey_tests {
+    use super::*;
+    use mullion_hotkeys::{HotkeyManager, Modifiers};
+
+    /// A chord another action (or app) already holds must cost only the
+    /// hotkey: the module still starts, so "Capture now" keeps working.
+    #[test]
+    fn starts_even_when_its_chord_is_taken() {
+        let chord = Binding::new(Modifiers { ctrl: true, alt: true, shift: true, win: true }, 0x7B);
+        let manager = HotkeyManager::shared().unwrap();
+        let _held = manager.register(chord.modifiers, chord.vkey, || {}).unwrap();
+
+        let mut capture = Capture::new(Settings::default(), chord);
+        assert!(capture.init().is_ok());
+        assert!(capture.is_running());
+        capture.shutdown();
+    }
+}

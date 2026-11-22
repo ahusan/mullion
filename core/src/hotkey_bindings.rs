@@ -6,13 +6,41 @@ use std::collections::BTreeMap;
 /// actually changed are stored; everything else comes from `ACTIONS`, so a
 /// fresh `config.toml` stays short and a default can be changed later
 /// without rewriting everyone's file.
+///
+/// Read leniently (see the `From` impl): one bad entry costs that entry, not
+/// the whole config file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "toml::Table")]
 pub struct HotkeyBindings {
     /// Flattened, so `[hotkeys]` in config.toml holds the action ids
-    /// directly rather than nesting them under another key. `flatten` on a
-    /// map field also makes the section optional for free.
-    #[serde(flatten, default)]
+    /// directly rather than nesting them under another key.
+    #[serde(flatten)]
     pub overrides: BTreeMap<String, String>,
+}
+
+impl From<toml::Table> for HotkeyBindings {
+    /// Unquoted `capture.screen = ".."` is the likeliest hand-edit, and TOML
+    /// reads it as a nested table - so nested tables are joined back into
+    /// dotted ids. A non-string value is logged and skipped.
+    fn from(table: toml::Table) -> Self {
+        fn flatten_into(out: &mut BTreeMap<String, String>, prefix: &str, table: toml::Table) {
+            for (key, value) in table {
+                let id = if prefix.is_empty() { key } else { format!("{prefix}.{key}") };
+                match value {
+                    toml::Value::String(text) => {
+                        out.insert(id, text);
+                    }
+                    toml::Value::Table(nested) => flatten_into(out, &id, nested),
+                    other => mullion_module_api::diagnostics::log(&format!(
+                        "hotkeys: ignoring {id}: expected text like \"Ctrl+Alt+C\", got {other}"
+                    )),
+                }
+            }
+        }
+        let mut overrides = BTreeMap::new();
+        flatten_into(&mut overrides, "", table);
+        Self { overrides }
+    }
 }
 
 impl HotkeyBindings {
