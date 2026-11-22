@@ -14,16 +14,6 @@ use mullion_core::registry::ModuleRegistry;
 use mullion_core::settings::{self, Settings};
 use mullion_core::sparkline;
 
-/// The mixer panel plus a persistent `sessions` model, held across polls so
-/// refreshing it updates existing rows in place (`VecModel::set_row_data`)
-/// instead of replacing the whole model - a full replace tears down and
-/// recreates every row's widgets, which was silently wiping out whatever
-/// the user was mid-typing into a per-app volume box on the next poll tick.
-struct MixerWindowState {
-    window: VolumeMixerWindow,
-    sessions_model: Rc<slint::VecModel<AudioSessionRow>>,
-}
-
 /// The dashboard's persistent row models, kept across refreshes so each
 /// tile updates in place rather than rebuilding every row's widgets twice a
 /// second - see `sync_rows` for why that matters under a slider drag.
@@ -31,6 +21,7 @@ struct MixerWindowState {
 struct DashboardModels {
     displays: Rc<slint::VecModel<DisplayRow>>,
     volume_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
+    hidden_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
     tabs: Rc<slint::VecModel<TabItem>>,
 }
 
@@ -121,7 +112,8 @@ fn main() {
     window.set_displays(models.displays.clone().into());
     window.set_tabs(models.tabs.clone().into());
     window.set_volume_sessions(models.volume_sessions.clone().into());
-    refresh_dashboard(&window, &models, &registry.borrow());
+    window.set_hidden_sessions(models.hidden_sessions.clone().into());
+    refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
 
     let last_tray_rect: Rc<Cell<Option<mullion_core::panel_position::ScreenRect>>> =
         Rc::new(Cell::new(None));
@@ -131,7 +123,6 @@ fn main() {
     // user wants it open again". See `should_reopen_after_dismiss`.
     let last_auto_dismiss: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
     let settings_window = Rc::new(RefCell::new(None::<SettingsWindow>));
-    let mixer_window = Rc::new(RefCell::new(None::<MixerWindowState>));
     let clipboard_window = Rc::new(RefCell::new(None::<ClipboardHistoryWindow>));
 
     {
@@ -153,10 +144,44 @@ fn main() {
 
     {
         let registry = registry.clone();
+        window.on_set_volume(move |pid, level| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                mixer.set_volume(pid as u32, level);
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_toggle_mute(move |pid, muted| {
+            if let Some(mixer) = registry
+                .borrow()
+                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
+            {
+                mixer.set_muted(pid as u32, muted);
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
         let settings = settings.clone();
-        let mixer_window = mixer_window.clone();
-        window.on_open_volume_mixer(move || {
-            open_volume_mixer_window(&registry, &settings, &mixer_window);
+        let models = models.clone();
+        let window_weak = window.as_weak();
+        window.on_set_hidden(move |process_name, hidden| {
+            settings
+                .borrow_mut()
+                .volume_mixer
+                .set_hidden(process_name.as_str(), hidden);
+            if let Err(e) = settings::save(&settings.borrow()) {
+                mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
+            }
+            if let Some(window) = window_weak.upgrade() {
+                refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
+            }
         });
     }
 
@@ -308,7 +333,6 @@ fn main() {
         let window_weak = window.as_weak();
         let registry = registry.clone();
         let settings = settings.clone();
-        let mixer_window = mixer_window.clone();
         let clipboard_window = clipboard_window.clone();
         let tray = tray.clone();
         let models = models.clone();
@@ -323,11 +347,8 @@ fn main() {
                 // refresh as the panel opens, so it never shows stale data.
                 if let Some(window) = window_weak.upgrade() {
                     if window.window().is_visible() {
-                        refresh_dashboard(&window, &models, &registry.borrow());
+                        refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
                     }
-                }
-                if let Some(state) = mixer_window.borrow().as_ref() {
-                    refresh_mixer_window(state, &registry.borrow(), &settings.borrow());
                 }
                 if let Some(clipboard_window) = clipboard_window.borrow().as_ref() {
                     refresh_clipboard_window(clipboard_window, &registry.borrow());
@@ -459,7 +480,7 @@ fn position_and_show(
     // The 500ms panel timer only refreshes while the panel is visible, so
     // fill the tiles in before the first frame rather than opening on data
     // frozen at whatever it was when the panel was last closed.
-    refresh_dashboard(window, models, &registry.borrow());
+    refresh_dashboard(window, models, &registry.borrow(), settings);
 
     let _ = handle.show();
 
@@ -477,6 +498,9 @@ fn position_and_show(
             cell.set(Some(ok));
             ok
         });
+        if applied {
+            mullion_core::glass::strip_caption_buttons(hwnd);
+        }
         window.set_glass(applied && mullion_core::glass::transparency_enabled());
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
@@ -645,7 +669,7 @@ fn open_settings_window(
                 refresh_settings_rows(settings_window, &registry, &settings.borrow());
             }
             if let Some(main_window) = main_window_weak.upgrade() {
-                refresh_dashboard(&main_window, &models, &registry);
+                refresh_dashboard(&main_window, &models, &registry, &settings.borrow());
             }
         });
     }
@@ -673,132 +697,6 @@ fn open_settings_window(
 
 /// Shows the volume mixer panel, creating it on first use - same
 /// reuse-the-existing-window pattern as `open_settings_window`.
-fn open_volume_mixer_window(
-    registry: &Rc<RefCell<ModuleRegistry>>,
-    settings: &Rc<RefCell<Settings>>,
-    slot: &Rc<RefCell<Option<MixerWindowState>>>,
-) {
-    let mut slot_ref = slot.borrow_mut();
-    if let Some(existing) = slot_ref.as_ref() {
-        refresh_mixer_window(existing, &registry.borrow(), &settings.borrow());
-        let _ = existing.window.show();
-        return;
-    }
-
-    let mixer_window = VolumeMixerWindow::new().expect("failed to create volume mixer window");
-    let sessions_model = Rc::new(slint::VecModel::default());
-    mixer_window.set_sessions(sessions_model.clone().into());
-
-    {
-        let registry = registry.clone();
-        mixer_window.on_set_master_volume(move |level| {
-            if let Some(mixer) = registry
-                .borrow()
-                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
-            {
-                mixer.set_master_volume(level);
-            }
-        });
-    }
-
-    {
-        let registry = registry.clone();
-        mixer_window.on_toggle_master_mute(move |muted| {
-            if let Some(mixer) = registry
-                .borrow()
-                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
-            {
-                mixer.set_master_muted(muted);
-            }
-        });
-    }
-
-    {
-        let registry = registry.clone();
-        mixer_window.on_set_volume(move |pid, level| {
-            if let Some(mixer) = registry
-                .borrow()
-                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
-            {
-                mixer.set_volume(pid as u32, level);
-            }
-        });
-    }
-
-    {
-        let registry = registry.clone();
-        mixer_window.on_toggle_mute(move |pid, muted| {
-            if let Some(mixer) = registry
-                .borrow()
-                .get_as::<volume_mixer::VolumeMixer>("volume_mixer")
-            {
-                mixer.set_muted(pid as u32, muted);
-            }
-        });
-    }
-
-    {
-        let settings = settings.clone();
-        let slot = slot.clone();
-        let registry = registry.clone();
-        mixer_window.on_set_hidden(move |process_name, hidden| {
-            settings
-                .borrow_mut()
-                .volume_mixer
-                .set_hidden(process_name.as_str(), hidden);
-            if let Err(e) = settings::save(&settings.borrow()) {
-                mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
-            }
-            if let Some(mixer_window) = slot.borrow().as_ref() {
-                refresh_mixer_window(mixer_window, &registry.borrow(), &settings.borrow());
-            }
-        });
-    }
-
-    let _ = mixer_window.show();
-    let state = MixerWindowState {
-        window: mixer_window,
-        sessions_model,
-    };
-    refresh_mixer_window(&state, &registry.borrow(), &settings.borrow());
-    *slot_ref = Some(state);
-}
-
-fn refresh_mixer_window(state: &MixerWindowState, registry: &ModuleRegistry, settings: &Settings) {
-    let Some(mixer) = registry.get_as::<volume_mixer::VolumeMixer>("volume_mixer") else {
-        return;
-    };
-    if !registry.is_running("volume_mixer") {
-        return;
-    }
-    let snapshot = mixer.snapshot();
-    state.window.set_master_volume(snapshot.master_volume);
-    state.window.set_master_muted(snapshot.master_muted);
-
-    let mut visible = Vec::new();
-    let mut hidden = Vec::new();
-    for s in snapshot.sessions {
-        let row = AudioSessionRow {
-            pid: s.pid as i32,
-            process_name: s.process_name.clone().into(),
-            display_name: s.display_name.into(),
-            volume: s.volume,
-            muted: s.muted,
-        };
-        if settings.volume_mixer.is_hidden(&s.process_name) {
-            hidden.push(row);
-        } else {
-            visible.push(row);
-        }
-    }
-    // Updates existing rows in place and only adds/removes rows whose pid
-    // actually appeared/disappeared - see `MixerWindowState`'s doc comment.
-    sync_rows(&state.sessions_model, visible, |r| r.pid);
-    state
-        .window
-        .set_hidden_sessions(Rc::new(slint::VecModel::from(hidden)).into());
-}
-
 /// Shows the clipboard history panel, creating it on first use - same
 /// reuse-the-existing-window pattern as `open_settings_window`. Entries are
 /// read-only text, so unlike the mixer panel there's no in-progress typing
@@ -1006,11 +904,37 @@ fn build_tray_tooltip(stats: Option<&sys_monitor::SystemStats>, enabled: &[Strin
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 const KIB: f64 = 1024.0;
 
+/// The exe's icon as a Slint image, extracted once per path for the life of
+/// the process (a miss is cached too, so a protected exe isn't retried
+/// twice a second).
+fn app_icon(exe_path: &str) -> Option<slint::Image> {
+    thread_local! {
+        static ICONS: RefCell<std::collections::HashMap<String, Option<slint::Image>>> =
+            RefCell::default();
+    }
+    ICONS.with_borrow_mut(|icons| {
+        icons
+            .entry(exe_path.to_string())
+            .or_insert_with(|| {
+                let (w, h, rgba) = mullion_core::app_icons::icon_rgba(exe_path, 32)?;
+                let buffer =
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+                Some(slint::Image::from_rgba8(buffer))
+            })
+            .clone()
+    })
+}
+
 /// Refreshes every dashboard tile that's currently running, and the
 /// per-module `show_*` flags that control whether its tile is visible at
 /// all. Modules without a dashboard tile (window_snap, switcher) never
 /// appear here - they're Settings-only.
-fn refresh_dashboard(window: &MainWindow, models: &DashboardModels, registry: &ModuleRegistry) {
+fn refresh_dashboard(
+    window: &MainWindow,
+    models: &DashboardModels,
+    registry: &ModuleRegistry,
+    settings: &Settings,
+) {
     window.set_show_sys_monitor(registry.is_running("sys_monitor"));
     window.set_show_volume_mixer(registry.is_running("volume_mixer"));
     window.set_show_clipboard(registry.is_running("clipboard"));
@@ -1112,20 +1036,34 @@ fn refresh_dashboard(window: &MainWindow, models: &DashboardModels, registry: &M
             let snapshot = mixer.snapshot();
             window.set_master_volume(snapshot.master_volume);
             window.set_master_muted(snapshot.master_muted);
-            let rows: Vec<VolumeSessionRow> = snapshot
-                .sessions
-                .into_iter()
-                .map(|s| VolumeSessionRow {
+            window.set_output_device(snapshot.device_name.into());
+            let mut visible = Vec::new();
+            let mut hidden = Vec::new();
+            for s in snapshot.sessions {
+                let (tile, initial) = mullion_core::app_icons::fallback_tile(&s.display_name);
+                let icon = s.image_path.as_deref().and_then(app_icon);
+                let row = VolumeSessionRow {
                     pid: s.pid as i32,
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    tile_color: slint::Color::from_argb_encoded(0xff00_0000 | tile),
+                    initial: initial.into(),
+                    process_name: s.process_name.clone().into(),
                     display_name: s.display_name.into(),
                     volume: s.volume,
                     muted: s.muted,
-                })
-                .collect();
+                };
+                if settings.volume_mixer.is_hidden(&s.process_name) {
+                    hidden.push(row);
+                } else {
+                    visible.push(row);
+                }
+            }
             // In place, not a full replace - this tile refreshes twice a
             // second, and a replace would tear down and rebuild every row's
             // widgets underneath a slider the user is dragging.
-            sync_rows(&models.volume_sessions, rows, |r| r.pid);
+            sync_rows(&models.volume_sessions, visible, |r| r.pid);
+            sync_rows(&models.hidden_sessions, hidden, |r| r.process_name.clone());
         }
     }
 

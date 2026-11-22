@@ -24,6 +24,17 @@ pub struct Device {
     device: IMMDevice,
     endpoint: IAudioEndpointVolume,
     manager: IAudioSessionManager2,
+    name: String,
+}
+
+/// "Speakers (Realtek(R) Audio)": the name Windows shows for the device.
+unsafe fn device_friendly_name(device: &IMMDevice) -> Option<String> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::System::Com::STGM_READ;
+    let store = device.OpenPropertyStore(STGM_READ).ok()?;
+    let value = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
+    let name = value.to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 impl Device {
@@ -35,10 +46,14 @@ impl Device {
         let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
         let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
         let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        // A device change reopens the Device, so reading the name once here
+        // keeps it current without a property-store read on every poll.
+        let name = device_friendly_name(&device).unwrap_or_default();
         Ok(Self {
             device,
             endpoint,
             manager,
+            name,
         })
     }
 
@@ -57,6 +72,7 @@ impl Device {
             master_volume: self.endpoint.GetMasterVolumeLevelScalar()?,
             master_muted: self.endpoint.GetMute()?.as_bool(),
             sessions: self.sessions(names)?,
+            device_name: self.name.clone(),
         })
     }
 
@@ -98,6 +114,7 @@ impl Device {
                 friendly_name,
                 volume,
                 muted,
+                path,
             ));
         }
         Ok(crate::model::group_by_process(result))

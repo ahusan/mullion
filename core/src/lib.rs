@@ -1,4 +1,5 @@
 pub mod accent;
+pub mod app_icons;
 pub mod autostart;
 pub mod format;
 pub mod glass;

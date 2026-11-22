@@ -124,7 +124,7 @@ mod tests {
     use crate::model::AudioSession;
 
     fn session(pid: u32, volume: f32, muted: bool) -> AudioSession {
-        AudioSession::new(pid, format!("app{pid}.exe"), None, volume, muted)
+        AudioSession::new(pid, format!("app{pid}.exe"), None, volume, muted, None)
     }
 
     #[test]
@@ -187,6 +187,7 @@ mod tests {
             master_volume: 0.5,
             master_muted: false,
             sessions: vec![session(7, 0.20, false)],
+            ..Default::default()
         };
         echo.apply(&mut snapshot, now);
 
@@ -204,6 +205,7 @@ mod tests {
             master_volume: 0.5,
             master_muted: false,
             sessions: vec![session(7, 0.20, false)],
+            ..Default::default()
         };
         echo.apply(&mut snapshot, later);
 
@@ -224,6 +226,7 @@ mod tests {
             master_volume: 0.9,
             master_muted: false,
             sessions: Vec::new(),
+            ..Default::default()
         };
         echo.apply(&mut snapshot, now);
 
@@ -241,6 +244,7 @@ mod tests {
             master_volume: 0.5,
             master_muted: false,
             sessions: vec![session(7, 0.2, false), session(8, 0.4, false)],
+            ..Default::default()
         };
         echo.apply(&mut snapshot, now);
 

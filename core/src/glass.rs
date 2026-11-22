@@ -28,6 +28,28 @@ pub fn transparency_enabled() -> bool {
     transparency_enabled_from(status.is_ok().then_some(value))
 }
 
+/// winit keeps the system-menu styles on a frameless window, and puts them
+/// back each time the window is shown; once the frame is extended over the
+/// client area, DWM would draw minimise, maximise and close buttons over
+/// the panel. Call on every show.
+#[cfg(windows)]
+pub fn strip_caption_buttons(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_SYSMENU,
+    };
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let without = style & !((WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize);
+        if without != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, without);
+            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags);
+        }
+    }
+}
+
 /// Asks DWM for a dark, rounded acrylic backdrop behind `hwnd`. Returns
 /// true only if the backdrop itself was accepted (Windows 11 22H2+); the
 /// other calls are best-effort.
@@ -52,23 +74,7 @@ pub fn apply(hwnd: windows::Win32::Foundation::HWND) -> bool {
         .is_ok()
     }
 
-    // winit keeps the system-menu styles on a frameless window; once the
-    // frame is extended over the client area, DWM would draw minimise,
-    // maximise and close buttons over the panel. Drop them.
-    {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_MAXIMIZEBOX,
-            WS_MINIMIZEBOX, WS_SYSMENU,
-        };
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            let without = style & !((WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize);
-            SetWindowLongPtrW(hwnd, GWL_STYLE, without);
-            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags);
-        }
-    }
+    strip_caption_buttons(hwnd);
 
     set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, windows::core::BOOL::from(true));
     set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);

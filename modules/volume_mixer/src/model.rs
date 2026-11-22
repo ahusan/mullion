@@ -5,6 +5,9 @@ pub struct MixerSnapshot {
     pub master_volume: f32,
     pub master_muted: bool,
     pub sessions: Vec<AudioSession>,
+    /// The output device's friendly name ("Speakers (Realtek Audio)");
+    /// empty if Windows didn't say.
+    pub device_name: String,
 }
 
 /// One playback audio session, as shown in Windows' own volume mixer flyout.
@@ -19,6 +22,9 @@ pub struct AudioSession {
     /// 0.0 (silent) to 1.0 (full volume).
     pub volume: f32,
     pub muted: bool,
+    /// Full path to the executable, for its icon; `None` when the process
+    /// can't be opened (protected or already gone).
+    pub image_path: Option<String>,
 }
 
 impl AudioSession {
@@ -28,6 +34,7 @@ impl AudioSession {
         friendly_name: Option<String>,
         volume: f32,
         muted: bool,
+        image_path: Option<String>,
     ) -> Self {
         let display_name = friendly_name
             .filter(|s| !s.trim().is_empty())
@@ -38,6 +45,7 @@ impl AudioSession {
             display_name,
             volume: clamp_volume(volume),
             muted,
+            image_path,
         }
     }
 }
@@ -66,6 +74,9 @@ pub fn group_by_process(sessions: Vec<AudioSession>) -> Vec<AudioSession> {
                 group.pid = group.pid.min(session.pid);
                 group.volume = group.volume.max(session.volume);
                 group.muted &= session.muted;
+                if group.image_path.is_none() {
+                    group.image_path = session.image_path;
+                }
             }
             None => grouped.push(session),
         }
@@ -101,7 +112,7 @@ mod tests {
 
     #[test]
     fn new_session_derives_display_name_and_clamps_volume() {
-        let session = AudioSession::new(1234, "discord.exe".to_string(), None, 1.4, false);
+        let session = AudioSession::new(1234, "discord.exe".to_string(), None, 1.4, false, None);
         assert_eq!(session.display_name, "discord");
         assert_eq!(session.volume, 1.0);
     }
@@ -114,6 +125,7 @@ mod tests {
             Some("Google Chrome".to_string()),
             0.5,
             false,
+            None,
         );
         assert_eq!(session.display_name, "Google Chrome");
     }
@@ -126,12 +138,13 @@ mod tests {
             Some("   ".to_string()),
             0.5,
             false,
+            None,
         );
         assert_eq!(session.display_name, "chrome");
     }
 
     fn session(pid: u32, name: &str, volume: f32, muted: bool) -> AudioSession {
-        AudioSession::new(pid, name.to_string(), None, volume, muted)
+        AudioSession::new(pid, name.to_string(), None, volume, muted, None)
     }
 
     #[test]
@@ -149,6 +162,18 @@ mod tests {
         assert_eq!(chrome.pid, 20);
         assert_eq!(chrome.volume, 0.7, "the loudest session is what the user hears");
         assert!(chrome.muted);
+    }
+
+    #[test]
+    fn a_group_keeps_the_first_known_image_path() {
+        // A protected session can hide its path; the app's icon should
+        // still come from whichever session exposed one.
+        let mut hidden = session(1, "chrome.exe", 0.5, false);
+        hidden.image_path = None;
+        let mut known = session(2, "chrome.exe", 0.5, false);
+        known.image_path = Some("C:\\chrome.exe".into());
+        let grouped = group_by_process(vec![hidden, known]);
+        assert_eq!(grouped[0].image_path, Some("C:\\chrome.exe".into()));
     }
 
     #[test]

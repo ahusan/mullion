@@ -1,8 +1,6 @@
 import { ListView, VerticalBox, HorizontalBox, Slider, Button, CheckBox, ScrollView } from "std-widgets.slint";
 import { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow } from "settings_window.slint";
 export { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow }
-import { VolumeMixerWindow, AudioSessionRow } from "volume_mixer_window.slint";
-export { VolumeMixerWindow, AudioSessionRow }
 import { ClipboardHistoryWindow, ClipboardEntryRow } from "clipboard_history_window.slint";
 export { ClipboardHistoryWindow, ClipboardEntryRow }
 import { Theme } from "theme.slint";
@@ -13,9 +11,14 @@ import { Icon } from "icons.slint";
 
 export struct VolumeSessionRow {
     pid: int,
+    process_name: string,
     display_name: string,
     volume: float,
     muted: bool,
+    has_icon: bool,
+    icon: image,
+    tile_color: color,
+    initial: string,
 }
 
 export struct SystemStatsRow {
@@ -108,6 +111,9 @@ export component MainWindow inherits Window {
     in property <int> clipboard_count;
     in property <string> clipboard_latest_preview;
     in property <[VolumeSessionRow]> volume_sessions;
+    in property <[VolumeSessionRow]> hidden_sessions;
+    in property <string> output_device;
+    property <bool> hidden-open;
     in-out property <float> master_volume;
     in-out property <bool> master_muted;
     in property <SystemStatsRow> system_stats;
@@ -143,7 +149,9 @@ export component MainWindow inherits Window {
     callback capture-now();
     callback open-captures-folder();
     callback open-settings();
-    callback open-volume-mixer();
+    callback set-volume(int, float);
+    callback toggle-mute(int, bool);
+    callback set-hidden(string, bool);
     callback open-clipboard-history();
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
@@ -342,45 +350,191 @@ export component MainWindow inherits Window {
                 if effective-tab == 1: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
-                    SectionTitle { text: "VOLUME MIXER"; }
 
-                    HorizontalBox {
-                        padding: 0px;
-
-                        Slider {
-                            minimum: 0;
-                            maximum: 1;
-                            value <=> master-volume;
-                            changed(new-value) => {
-                                set-master-volume(new-value);
+                    Card {
+                        spacing: 9px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: "Output";
+                                font-size: 12px;
+                                color: Theme.ink-2;
+                            }
+                            Text {
+                                text: output-device;
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: Math.round(master-volume * 100) + "%";
+                                font-size: 12px;
+                                color: Theme.ink-2;
                             }
                         }
-
-                        Text {
-                            text: Math.round(master-volume * 100) + "%";
-                            color: #e0e0e0;
-                            width: 36px;
-                        }
-
-                        CheckBox {
-                            text: "Mute";
-                            checked <=> master-muted;
-                            toggled => {
-                                toggle-master-mute(self.checked);
+                        HorizontalLayout {
+                            spacing: 10px;
+                            ThickSlider {
+                                icon: "vol";
+                                value <=> master-volume;
+                                changed(level) => {
+                                    set-master-volume(level);
+                                }
+                            }
+                            IconButton {
+                                icon: master-muted ? "mute" : "vol";
+                                danger: master-muted;
+                                label: master-muted ? "Unmute" : "Mute";
+                                clicked => {
+                                    master-muted = !master-muted;
+                                    toggle-master-mute(master-muted);
+                                }
                             }
                         }
                     }
 
-                    Text {
-                        text: volume-sessions.length == 0 ? "No active audio sessions." : volume-sessions.length + " app(s) playing audio.";
-                        font-size: 11px;
-                        color: #888888;
+                    SectionLabel {
+                        text: "Apps";
+                        detail: volume-sessions.length + " playing";
                     }
 
-                    Button {
-                        text: "Open Mixer";
+                    if volume-sessions.length == 0: Text {
+                        x: 4px;
+                        text: "No apps playing";
+                        font-size: 12px;
+                        color: Theme.ink-3;
+                    }
+
+                    if volume-sessions.length > 0: Card {
+                        padding-x: 8px;
+                        padding-y: 2px;
+                        spacing: 0px;
+                        for session[i] in volume-sessions: VerticalLayout {
+                            if i > 0: Rectangle {
+                                height: 1px;
+                                background: Theme.line;
+                            }
+                            // Parent TouchArea: Slint sets its hover before
+                            // its children see the event, so the hide button
+                            // shows while the slider still gets the drag.
+                            row-touch := TouchArea {
+                                HorizontalLayout {
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    padding-left: 4px;
+                                    padding-right: 4px;
+                                    spacing: 10px;
+
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 8px;
+                                        clip: true;
+                                        background: session.has-icon ? transparent : session.tile-color;
+                                        if session.has-icon: Image {
+                                            source: session.icon;
+                                            width: 28px;
+                                            height: 28px;
+                                        }
+                                        if !session.has-icon: Text {
+                                            text: session.initial;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            color: white;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 5px;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Text {
+                                                text: session.display-name;
+                                                font-size: 12.5px;
+                                                color: Theme.ink;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                            }
+                                            Text {
+                                                text: session.muted ? "muted" : Math.round(session.volume * 100) + "%";
+                                                font-size: 11px;
+                                                color: Theme.ink-3;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            ThinSlider {
+                                                y: (parent.height - self.height) / 2;
+                                                value <=> session.volume;
+                                                dimmed: session.muted;
+                                                changed(level) => {
+                                                    set-volume(session.pid, level);
+                                                }
+                                            }
+                                            if row-touch.has-hover: IconButton {
+                                                icon: "hide";
+                                                label: "Hide " + session.display-name;
+                                                clicked => {
+                                                    set-hidden(session.process-name, true);
+                                                }
+                                            }
+                                            IconButton {
+                                                icon: session.muted ? "mute" : "vol";
+                                                danger: session.muted;
+                                                label: session.muted ? "Unmute" : "Mute";
+                                                clicked => {
+                                                    session.muted = !session.muted;
+                                                    toggle-mute(session.pid, session.muted);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if hidden-sessions.length > 0: TouchArea {
                         clicked => {
-                            open-volume-mixer();
+                            hidden-open = !hidden-open;
+                        }
+                        HorizontalLayout {
+                            padding: 4px;
+                            padding-top: 8px;
+                            spacing: 6px;
+                            Text {
+                                text: (hidden-open ? "\u{25be} " : "\u{25b8} ") + "Hidden apps (" + hidden-sessions.length + ")";
+                                font-size: 11.5px;
+                                color: Theme.ink-3;
+                            }
+                        }
+                    }
+
+                    if hidden-open && hidden-sessions.length > 0: Card {
+                        padding-y: 4px;
+                        spacing: 0px;
+                        for session in hidden-sessions: HorizontalLayout {
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            spacing: 8px;
+                            Text {
+                                text: session.display-name;
+                                font-size: 12px;
+                                color: Theme.ink-2;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            IconButton {
+                                icon: "show";
+                                label: "Unhide " + session.display-name;
+                                clicked => {
+                                    set-hidden(session.process-name, false);
+                                }
+                            }
                         }
                     }
                 }
