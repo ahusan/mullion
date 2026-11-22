@@ -7,7 +7,9 @@ import { ClipboardHistoryWindow, ClipboardEntryRow } from "clipboard_history_win
 export { ClipboardHistoryWindow, ClipboardEntryRow }
 import { Theme } from "theme.slint";
 export { Theme }
-import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline as GlassSparkline, Bar, Chip, TabStrip, TabItem } from "widgets.slint";
+import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline, Bar, Chip, TabStrip, TabItem, CardHeader, Metric } from "widgets.slint";
+export { TabItem }
+import { Icon } from "icons.slint";
 
 export struct VolumeSessionRow {
     pid: int,
@@ -18,30 +20,34 @@ export struct VolumeSessionRow {
 
 export struct SystemStatsRow {
     cpu_percent: float,
-    cpu_history_path: string,
+    cpu_clock: string,
+    cpu_line: string,
+    cpu_fill: string,
+    gpu_available: bool,
+    gpu_percent: float,
+    gpu_temp_c: float,
+    gpu_line: string,
+    gpu_fill: string,
     ram_used_gb: float,
     ram_total_gb: float,
     ram_percent: float,
     ram_pressure: string,
-    ram_history_path: string,
-    gpu_available: bool,
-    gpu_percent: float,
-    gpu_temp_c: float,
-    gpu_history_path: string,
-    net_down_kbps: float,
-    net_up_kbps: float,
-    net_down_total_mb: float,
-    net_up_total_mb: float,
-    net_down_history_path: string,
-    net_up_history_path: string,
+    ram_pressure_tone: string,
+    net_adapter: string,
+    net_down_value: string,
+    net_down_unit: string,
+    net_up_value: string,
+    net_up_unit: string,
+    net_down_line: string,
+    net_down_fill: string,
+    net_up_line: string,
     disk_used_gb: float,
-    disk_total_gb: float,
-    disk_read_mbps: float,
-    disk_write_mbps: float,
-    disk_read_total_mb: float,
-    disk_write_total_mb: float,
-    disk_read_history_path: string,
-    disk_write_history_path: string,
+    disk_total: string,
+    disk_percent: float,
+    disk_rates: string,
+    uptime: string,
+    session_down_gb: float,
+    session_up_gb: float,
 }
 
 export struct WslDistroRow {
@@ -74,85 +80,11 @@ component SectionTitle inherits Text {
     letter-spacing: 1px;
 }
 
-component TabButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> active;
-    callback clicked <=> touch.clicked;
-
-    height: 26px;
-    border-radius: 6px;
-    background: active ? #3a5f8a : transparent;
-
-    Text {
-        text: root.label;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 1px;
-        color: active ? #ffffff : #999999;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    touch := TouchArea {}
-}
-
-// The line itself. Kept separate from `Sparkline` below because `Path`
-// only allows path-drawing elements (MoveTo/LineTo/...) as children - it
-// can't also host the axis-line `Rectangle`s, so those live on the
-// `Rectangle`-based wrapper instead, with this as one of its children.
-component SparklineLine inherits Path {
-    width: 100%;
-    height: 100%;
-    // `Path`'s built-in layout info hardcodes stretch: 1.0 regardless of
-    // the explicit height above, so without this a Sparkline inside a
-    // VerticalLayout grows to consume any leftover vertical space instead
-    // of sitting at its declared 24px - the drawn line then renders
-    // correctly-sized but pinned to the bottom of an oversized cell,
-    // showing up as a large gap above it.
-    vertical-stretch: 0;
-    viewbox-width: 100;
-    viewbox-height: 24;
-    // Without this, `Path` defaults to `contain` - a uniform scale-to-fit
-    // that would shrink the 100x24 viewbox to ~94px wide and centre it in
-    // the row. `fill` stretches x and y independently so the trend line
-    // spans the element's full width.
-    fit: fill;
-    stroke-width: 1.5px;
-    fill: transparent;
-}
-
-component Sparkline inherits Rectangle {
-    in property <string> commands;
-    in property <brush> stroke;
-
-    width: 100%;
-    height: 24px;
-    vertical-stretch: 0;
-
-    // Faint x/y reference lines so the trend line has a frame to read
-    // against instead of floating with no baseline.
-    Rectangle {
-        y: root.height - 1px;
-        width: 100%;
-        height: 1px;
-        background: #333333;
-    }
-
-    Rectangle {
-        x: 0px;
-        width: 1px;
-        height: 100%;
-        background: #333333;
-    }
-
-    SparklineLine {
-        commands: root.commands;
-        stroke: root.stroke;
-    }
-}
 
 export component MainWindow inherits Window {
     title: "Mullion";
+    // The mockup's face; Windows 11 ships it. Elsewhere Slint falls back.
+    default-font-family: "Segoe UI Variable Text";
     no-frame: true;
     always-on-top: true;
     preferred-width: 460px;
@@ -183,27 +115,28 @@ export component MainWindow inherits Window {
     in property <string> last_capture_path;
     in property <[DisplayRow]> displays;
 
-    // Which tab the user last clicked. `effective-tab` below falls back to
-    // the first enabled tab whenever `current-tab` points at a tab that
-    // isn't enabled (either the default 0 before anything is known to be
-    // enabled, or a tab the user was on that got disabled from Settings
-    // while the panel was open).
+    // Enabled tabs, in order, from core (only modules that are running).
+    in property <[TabItem]> tabs;
+
+    // Which tab the user last clicked. `effective-tab` falls back to the
+    // first enabled tab whenever `current-tab` points at one that isn't
+    // enabled (the default 0 before anything is known, or a tab whose
+    // module was turned off from Settings while the panel was open).
+    // 0 System, 1 Volume, 2 Clipboard, 3 Capture, 4 WSL, 5 Display.
     property <int> current-tab: 0;
     property <int> effective-tab:
         (current-tab == 0 && show-sys-monitor) ? 0 :
-        (current-tab == 1 && show-sys-monitor) ? 1 :
-        (current-tab == 2 && show-sys-monitor) ? 2 :
-        (current-tab == 3 && show-volume-mixer) ? 3 :
-        (current-tab == 4 && show-clipboard) ? 4 :
-        (current-tab == 5 && show-wsl-monitor) ? 5 :
-        (current-tab == 6 && show-capture) ? 6 :
-        (current-tab == 7 && show-display-control) ? 7 :
+        (current-tab == 1 && show-volume-mixer) ? 1 :
+        (current-tab == 2 && show-clipboard) ? 2 :
+        (current-tab == 3 && show-capture) ? 3 :
+        (current-tab == 4 && show-wsl-monitor) ? 4 :
+        (current-tab == 5 && show-display-control) ? 5 :
         show-sys-monitor ? 0 :
-        show-volume-mixer ? 3 :
-        show-clipboard ? 4 :
-        show-wsl-monitor ? 5 :
-        show-capture ? 6 :
-        show-display-control ? 7 : -1;
+        show-volume-mixer ? 1 :
+        show-clipboard ? 2 :
+        show-capture ? 3 :
+        show-wsl-monitor ? 4 :
+        show-display-control ? 5 : -1;
 
     callback set-master-volume(float);
     callback toggle-master-mute(bool);
@@ -214,222 +147,199 @@ export component MainWindow inherits Window {
     callback open-clipboard-history();
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
-    callback quit();
 
     Rectangle {
+        // With glass, DWM rounds the window itself; without it the corners
+        // stay square (Windows 10) or DWM still rounds them (Windows 11).
         background: glass ? Theme.glass-tint : Theme.solid-bg;
-        border-radius: glass ? 0px : 12px;
         clip: true;
 
-    VerticalBox {
-        padding: 10px;
-        spacing: 8px;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 0px;
 
-        Text {
-            text: "Mullion";
-            font-size: 16px;
-            font-weight: 700;
-            color: #e0e0e0;
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 2px;
+            padding-top: 2px;
+            padding-bottom: 10px;
+            spacing: 8px;
+
+            Icon {
+                name: "mark";
+                tint: Theme.accent;
+            }
+            Text {
+                text: "Mullion";
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: gear-touch.has-hover ? Theme.button : transparent;
+                accessible-role: button;
+                accessible-label: "Settings";
+                Icon {
+                    name: "gear";
+                    tint: Theme.ink-2;
+                }
+                gear-touch := TouchArea {
+                    clicked => {
+                        open-settings();
+                    }
+                }
+            }
         }
 
-        if nothing-enabled: EmptyHint {
-            text: "No modules with a dashboard view are enabled. Open Settings to turn some on.";
+        if nothing-enabled: Text {
+            text: "No modules with a panel view are on. Open Settings (the gear) to turn some on.";
+            font-size: 12px;
+            color: Theme.ink-2;
+            wrap: word-wrap;
         }
 
-        if !nothing-enabled: Rectangle {
-            background: #202020;
-            border-radius: 8px;
-
-            HorizontalBox {
-                padding: 4px;
-                spacing: 4px;
-
-                if show-sys-monitor: TabButton {
-                    label: "SYS";
-                    active: effective-tab == 0;
-                    clicked => { current-tab = 0; }
-                }
-                if show-sys-monitor: TabButton {
-                    label: "NET";
-                    active: effective-tab == 1;
-                    clicked => { current-tab = 1; }
-                }
-                if show-sys-monitor: TabButton {
-                    label: "DSK";
-                    active: effective-tab == 2;
-                    clicked => { current-tab = 2; }
-                }
-                if show-volume-mixer: TabButton {
-                    label: "VOL";
-                    active: effective-tab == 3;
-                    clicked => { current-tab = 3; }
-                }
-                if show-clipboard: TabButton {
-                    label: "CLIP";
-                    active: effective-tab == 4;
-                    clicked => { current-tab = 4; }
-                }
-                if show-wsl-monitor: TabButton {
-                    label: "WSL";
-                    active: effective-tab == 5;
-                    clicked => { current-tab = 5; }
-                }
-                if show-capture: TabButton {
-                    label: "CAP";
-                    active: effective-tab == 6;
-                    clicked => { current-tab = 6; }
-                }
-                if show-display-control: TabButton {
-                    label: "DISP";
-                    active: effective-tab == 7;
-                    clicked => { current-tab = 7; }
-                }
+        if !nothing-enabled: TabStrip {
+            tabs: root.tabs;
+            current: effective-tab;
+            picked(id) => {
+                current-tab = id;
             }
         }
 
         ScrollView {
             VerticalLayout {
-                padding: 4px;
-                spacing: 8px;
+                padding-top: 12px;
+                spacing: 6px;
+                alignment: start;
 
                 if effective-tab == 0: VerticalLayout {
-                    // Without this, VerticalLayout's default alignment
-                    // (`stretch`) shares out any leftover height amongst
-                    // ALL children once every child's own stretch factor
-                    // is 0 (Text/SectionTitle always are; Sparkline is
-                    // pinned to 0 above) - `start` packs children at their
-                    // natural size instead, leaving unused height after
-                    // the last one rather than distributed as gaps.
                     alignment: start;
                     spacing: 6px;
-                    SectionTitle { text: "SYSTEM MONITOR"; }
 
-                    Text {
-                        text: "CPU  " + Math.round(system-stats.cpu-percent) + "%";
-                        color: #e0e0e0;
-                    }
-
-                    if system-stats.cpu-history-path != "": Sparkline {
-                        commands: system-stats.cpu-history-path;
-                        stroke: #4a9eff;
-                    }
-
-                    Text {
-                        text: system-stats.gpu-available ? "GPU  " + Math.round(system-stats.gpu-percent) + "%" + (system-stats.gpu-temp-c > 0 ? "  " + Math.round(system-stats.gpu-temp-c) + "\u{b0}C" : "") : "GPU  not available";
-                        color: system-stats.gpu-available ? #e0e0e0 : #666666;
-                    }
-
-                    if system-stats.gpu-available && system-stats.gpu-history-path != "": Sparkline {
-                        commands: system-stats.gpu-history-path;
-                        stroke: #5ec8d8;
-                    }
-
-                    SectionTitle { text: "MEMORY"; }
-
-                    HorizontalBox {
-                        padding: 0px;
-
-                        Text {
-                            text: "RAM  " + (Math.round(system-stats.ram-used-gb * 10) / 10) + " / " + (Math.round(system-stats.ram-total-gb * 10) / 10) + " GB";
-                            color: #e0e0e0;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Card {
                             horizontal-stretch: 1;
+                            spacing: 2px;
+                            CardHeader {
+                                label: "CPU";
+                                detail: system-stats.cpu-clock;
+                            }
+                            Metric {
+                                value: Math.round(system-stats.cpu-percent) + "%";
+                            }
+                            Sparkline {
+                                line-commands: system-stats.cpu-line;
+                                fill-commands: system-stats.cpu-fill;
+                            }
                         }
-
-                        // Empty until the poller's first sample lands, and the
-                        // colour ternaries below would fall through to their
-                        // "Normal" branch - a bare green pill with no label.
-                        if system-stats.ram-pressure != "": Rectangle {
-                            background: system-stats.ram-pressure == "Critical" ? #3a2020 : system-stats.ram-pressure == "Caution" ? #3a3320 : #1f3a24;
-                            border-radius: 8px;
-
-                            HorizontalLayout {
-                                padding: 6px;
-
-                                Text {
-                                    text: system-stats.ram-pressure;
-                                    font-size: 10px;
-                                    font-weight: 600;
-                                    color: system-stats.ram-pressure == "Critical" ? #ff6b6b : system-stats.ram-pressure == "Caution" ? #ffd166 : #6bcf7f;
-                                    vertical-alignment: center;
-                                }
+                        Card {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            CardHeader {
+                                label: "GPU";
+                                detail: system-stats.gpu-available && system-stats.gpu-temp-c > 0 ? Math.round(system-stats.gpu-temp-c) + "\u{b0}C" : "";
+                            }
+                            Metric {
+                                value: system-stats.gpu-available ? Math.round(system-stats.gpu-percent) + "%" : "\u{2014}";
+                                suffix: system-stats.gpu-available ? "" : "not available";
+                            }
+                            Sparkline {
+                                line-commands: system-stats.gpu-available ? system-stats.gpu-line : "";
+                                fill-commands: system-stats.gpu-available ? system-stats.gpu-fill : "";
                             }
                         }
                     }
 
-                    if system-stats.ram-history-path != "": Sparkline {
-                        commands: system-stats.ram-history-path;
-                        stroke: #a78bfa;
+                    Card {
+                        spacing: 2px;
+                        HorizontalLayout {
+                            Text {
+                                text: "Memory";
+                                font-size: 11px;
+                                color: Theme.ink-2;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if system-stats.ram-pressure != "": Chip {
+                                text: "Pressure " + system-stats.ram-pressure.to-lowercase();
+                                tone: system-stats.ram-pressure-tone;
+                            }
+                        }
+                        Metric {
+                            value: Math.round(system-stats.ram-used-gb * 10) / 10;
+                            suffix: "of " + Math.round(system-stats.ram-total-gb) + " GB \u{b7} " + Math.round(system-stats.ram-percent) + "%";
+                        }
+                        Bar {
+                            value: system-stats.ram-percent / 100;
+                        }
+                    }
+
+                    Card {
+                        spacing: 2px;
+                        CardHeader {
+                            label: "Network";
+                            detail: system-stats.net-adapter;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 18px;
+                            Metric {
+                                value: "\u{2193} " + system-stats.net-down-value;
+                                suffix: system-stats.net-down-unit;
+                            }
+                            Metric {
+                                value: "\u{2191} " + system-stats.net-up-value;
+                                suffix: system-stats.net-up-unit;
+                                color: Theme.ink-2;
+                            }
+                        }
+                        Sparkline {
+                            line-commands: system-stats.net-down-line;
+                            fill-commands: system-stats.net-down-fill;
+                            second-commands: system-stats.net-up-line;
+                        }
+                    }
+
+                    Card {
+                        spacing: 2px;
+                        CardHeader {
+                            label: "Disk C:";
+                            detail: system-stats.disk-rates;
+                        }
+                        Metric {
+                            value: Math.round(system-stats.disk-used-gb);
+                            suffix: "of " + system-stats.disk-total + " GB used";
+                        }
+                        Bar {
+                            value: system-stats.disk-percent;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        padding-top: 4px;
+                        Text {
+                            text: system-stats.uptime == "" ? "" : "Up " + system-stats.uptime;
+                            font-size: 11.5px;
+                            color: Theme.ink-3;
+                        }
+                        Text {
+                            text: "Session \u{2193} " + Math.round(system-stats.session-down-gb * 10) / 10 + " GB \u{2191} " + Math.round(system-stats.session-up-gb * 10) / 10 + " GB";
+                            font-size: 11.5px;
+                            color: Theme.ink-3;
+                            horizontal-alignment: right;
+                        }
                     }
                 }
 
                 if effective-tab == 1: VerticalLayout {
-                    alignment: start;
-                    spacing: 6px;
-                    SectionTitle { text: "NETWORK"; }
-
-                    Text {
-                        text: "\u{2193} " + Math.round(system-stats.net-down-kbps) + " KB/s   \u{2191} " + Math.round(system-stats.net-up-kbps) + " KB/s";
-                        color: #e0e0e0;
-                    }
-
-                    if system-stats.net-down-history-path != "" || system-stats.net-up-history-path != "": Rectangle {
-                        height: 24px;
-
-                        Sparkline {
-                            commands: system-stats.net-down-history-path;
-                            stroke: #4a9eff;
-                        }
-
-                        Sparkline {
-                            commands: system-stats.net-up-history-path;
-                            stroke: #6bcf7f;
-                        }
-                    }
-
-                    Text {
-                        text: "This session:  \u{2193} " + (Math.round(system-stats.net-down-total-mb * 10) / 10) + " MB   \u{2191} " + (Math.round(system-stats.net-up-total-mb * 10) / 10) + " MB";
-                        font-size: 11px;
-                        color: #888888;
-                    }
-                }
-
-                if effective-tab == 2: VerticalLayout {
-                    alignment: start;
-                    spacing: 6px;
-                    SectionTitle { text: "DISK"; }
-
-                    Text {
-                        text: "Used  " + (Math.round(system-stats.disk-used-gb * 10) / 10) + " / " + (Math.round(system-stats.disk-total-gb * 10) / 10) + " GB";
-                        color: #e0e0e0;
-                    }
-
-                    Text {
-                        text: "R " + (Math.round(system-stats.disk-read-mbps * 10) / 10) + " MB/s   W " + (Math.round(system-stats.disk-write-mbps * 10) / 10) + " MB/s";
-                        color: #e0e0e0;
-                    }
-
-                    if system-stats.disk-read-history-path != "" || system-stats.disk-write-history-path != "": Rectangle {
-                        height: 24px;
-
-                        Sparkline {
-                            commands: system-stats.disk-read-history-path;
-                            stroke: #4a9eff;
-                        }
-
-                        Sparkline {
-                            commands: system-stats.disk-write-history-path;
-                            stroke: #f2994a;
-                        }
-                    }
-
-                    Text {
-                        text: "This session:  R " + (Math.round(system-stats.disk-read-total-mb * 10) / 10) + " MB   W " + (Math.round(system-stats.disk-write-total-mb * 10) / 10) + " MB";
-                        font-size: 11px;
-                        color: #888888;
-                    }
-                }
-
-                if effective-tab == 3: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "VOLUME MIXER"; }
@@ -475,7 +385,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 4: VerticalLayout {
+                if effective-tab == 2: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "CLIPBOARD HISTORY"; }
@@ -502,7 +412,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 5: VerticalLayout {
+                if effective-tab == 4: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "WSL MONITOR"; }
@@ -528,7 +438,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 6: VerticalLayout {
+                if effective-tab == 3: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "SCREEN CAPTURE"; }
@@ -555,7 +465,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 7: VerticalLayout {
+                if effective-tab == 5: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
                     SectionTitle { text: "DISPLAYS"; }
@@ -634,23 +544,6 @@ export component MainWindow inherits Window {
             }
         }
 
-        HorizontalBox {
-            padding: 0px;
-
-            Button {
-                text: "Settings";
-                clicked => {
-                    open-settings();
-                }
-            }
-
-            Button {
-                text: "Quit";
-                clicked => {
-                    quit();
-                }
-            }
-        }
     }
     }
 }

@@ -31,7 +31,19 @@ struct MixerWindowState {
 struct DashboardModels {
     displays: Rc<slint::VecModel<DisplayRow>>,
     volume_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
+    tabs: Rc<slint::VecModel<TabItem>>,
 }
+
+/// The panel's tabs in display order: (index in main_window.slint's
+/// `effective-tab`, module, icon, label). A tab shows while its module runs.
+const PANEL_TABS: &[(i32, &str, &str, &str)] = &[
+    (0, "sys_monitor", "chart", "System"),
+    (1, "volume_mixer", "vol", "Volume"),
+    (2, "clipboard", "clip", "Clipboard"),
+    (3, "capture", "cam", "Capture"),
+    (4, "wsl_monitor", "term", "WSL"),
+    (5, "display_control", "sun", "Display"),
+];
 
 /// Modules with a dashboard tile. window_snap and switcher are hotkey-only -
 /// they have nothing to show and are configured from Settings alone.
@@ -107,6 +119,7 @@ fn main() {
     let window = MainWindow::new().expect("failed to create main window");
     let models = DashboardModels::default();
     window.set_displays(models.displays.clone().into());
+    window.set_tabs(models.tabs.clone().into());
     window.set_volume_sessions(models.volume_sessions.clone().into());
     refresh_dashboard(&window, &models, &registry.borrow());
 
@@ -154,10 +167,6 @@ fn main() {
             open_clipboard_window(&registry, &clipboard_window);
         });
     }
-
-    window.on_quit(|| {
-        slint::quit_event_loop().ok();
-    });
 
     {
         let registry = registry.clone();
@@ -995,7 +1004,6 @@ fn build_tray_tooltip(stats: Option<&sys_monitor::SystemStats>, enabled: &[Strin
 /// sys_monitor's history: a 32 GB kit read as ~34 GB before this was fixed
 /// there).
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-const MIB: f64 = 1024.0 * 1024.0;
 const KIB: f64 = 1024.0;
 
 /// Refreshes every dashboard tile that's currently running, and the
@@ -1009,6 +1017,16 @@ fn refresh_dashboard(window: &MainWindow, models: &DashboardModels, registry: &M
     window.set_show_wsl_monitor(registry.is_running("wsl_monitor"));
     window.set_show_capture(registry.is_running("capture"));
     window.set_show_display_control(registry.is_running("display_control"));
+    let tabs: Vec<TabItem> = PANEL_TABS
+        .iter()
+        .filter(|(_, module, _, _)| registry.is_running(module))
+        .map(|&(id, _, icon, label)| TabItem { id, icon: icon.into(), label: label.into() })
+        .collect();
+    // Replaced whole, and only when the set changes: appending in place
+    // would put a newly enabled module's tab out of order.
+    if models.tabs.iter().ne(tabs.iter().cloned()) {
+        models.tabs.set_vec(tabs);
+    }
     window.set_nothing_enabled(
         !DASHBOARD_MODULES
             .iter()
@@ -1021,106 +1039,69 @@ fn refresh_dashboard(window: &MainWindow, models: &DashboardModels, registry: &M
             // totals below all come from the same poller tick.
             let (current, history, totals) = monitor.snapshot();
             if let Some(stats) = current {
-                let cpu_values: Vec<f32> = history.iter().map(|s| s.cpu_percent).collect();
-                let gpu_values: Vec<f32> = history.iter().map(|s| s.gpu.percent).collect();
-                let ram_values: Vec<f32> = history.iter().map(|s| s.ram_percent).collect();
-                let net_down_values: Vec<f32> = history
-                    .iter()
-                    .map(|s| s.network.down_bytes_per_sec as f32)
-                    .collect();
-                let net_up_values: Vec<f32> = history
-                    .iter()
-                    .map(|s| s.network.up_bytes_per_sec as f32)
-                    .collect();
-                let disk_read_values: Vec<f32> = history
-                    .iter()
-                    .map(|s| s.disk.read_bytes_per_sec as f32)
-                    .collect();
-                let disk_write_values: Vec<f32> = history
-                    .iter()
-                    .map(|s| s.disk.write_bytes_per_sec as f32)
-                    .collect();
-
+                use mullion_core::format::{format_ghz, format_rate, format_uptime, group_thousands};
+                // Sparklines live in a 100x30 viewbox (widgets.slint).
+                let line = |values: &[f32], max: f32| sparkline::sparkline_path(values, 0.0, max, 100.0, 30.0);
+                let series = |pick: fn(&sys_monitor::SystemStats) -> f32| -> Vec<f32> {
+                    history.iter().map(pick).collect()
+                };
+                let cpu_line = line(&series(|s| s.cpu_percent), 100.0);
+                let gpu_line = line(&series(|s| s.gpu.percent), 100.0);
+                let net_down_values = series(|s| s.network.down_bytes_per_sec as f32);
+                let net_up_values = series(|s| s.network.up_bytes_per_sec as f32);
                 let net_max = sparkline::shared_max(&net_down_values, &net_up_values);
-                let disk_max = sparkline::shared_max(&disk_read_values, &disk_write_values);
+                let net_down_line = line(&net_down_values, net_max);
+                let (net_down_value, net_down_unit) = format_rate(stats.network.down_bytes_per_sec);
+                let (net_up_value, net_up_unit) = format_rate(stats.network.up_bytes_per_sec);
+                let rate = |bytes: f64| {
+                    let (value, unit) = format_rate(bytes);
+                    format!("{value} {unit}")
+                };
+                let pressure = sys_monitor::memory_pressure(stats.ram_percent);
+                let disk_used_gb = (stats.disk.used_bytes as f64 / GIB) as f32;
+                let disk_total_gb = stats.disk.total_bytes as f64 / GIB;
+                let uptime_secs = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000;
 
                 window.set_system_stats(SystemStatsRow {
                     cpu_percent: stats.cpu_percent,
-                    cpu_history_path: sparkline::sparkline_path(
-                        &cpu_values,
-                        0.0,
-                        100.0,
-                        100.0,
-                        24.0,
-                    )
-                    .into(),
-                    ram_used_gb: (stats.ram_used_bytes as f64 / GIB) as f32,
-                    ram_total_gb: (stats.ram_total_bytes as f64 / GIB) as f32,
-                    ram_percent: stats.ram_percent,
-                    ram_pressure: sys_monitor::memory_pressure(stats.ram_percent)
-                        .as_str()
-                        .into(),
-                    ram_history_path: sparkline::sparkline_path(
-                        &ram_values,
-                        0.0,
-                        100.0,
-                        100.0,
-                        24.0,
-                    )
-                    .into(),
+                    cpu_clock: format_ghz(stats.cpu_mhz).into(),
+                    cpu_fill: sparkline::area_path(&cpu_line, 100.0, 30.0).into(),
+                    cpu_line: cpu_line.into(),
                     gpu_available: stats.gpu.available,
                     gpu_percent: stats.gpu.percent,
                     gpu_temp_c: stats.gpu.temp_c,
-                    gpu_history_path: sparkline::sparkline_path(
-                        &gpu_values,
-                        0.0,
-                        100.0,
-                        100.0,
-                        24.0,
+                    gpu_fill: sparkline::area_path(&gpu_line, 100.0, 30.0).into(),
+                    gpu_line: gpu_line.into(),
+                    ram_used_gb: (stats.ram_used_bytes as f64 / GIB) as f32,
+                    ram_total_gb: (stats.ram_total_bytes as f64 / GIB) as f32,
+                    ram_percent: stats.ram_percent,
+                    ram_pressure: pressure.as_str().into(),
+                    ram_pressure_tone: match pressure {
+                        sys_monitor::MemoryPressure::Normal => "ok",
+                        sys_monitor::MemoryPressure::Caution => "warn",
+                        sys_monitor::MemoryPressure::Critical => "bad",
+                    }
+                    .into(),
+                    net_adapter: monitor.adapter_kind().unwrap_or("").into(),
+                    net_down_value: net_down_value.into(),
+                    net_down_unit: net_down_unit.into(),
+                    net_up_value: net_up_value.into(),
+                    net_up_unit: net_up_unit.into(),
+                    net_down_fill: sparkline::area_path(&net_down_line, 100.0, 30.0).into(),
+                    net_down_line: net_down_line.into(),
+                    net_up_line: line(&net_up_values, net_max).into(),
+                    disk_used_gb,
+                    disk_total: group_thousands(disk_total_gb.round() as u64).into(),
+                    disk_percent: if disk_total_gb > 0.0 { (disk_used_gb as f64 / disk_total_gb) as f32 } else { 0.0 },
+                    disk_rates: format!(
+                        "R {} \u{b7} W {}",
+                        rate(stats.disk.read_bytes_per_sec),
+                        rate(stats.disk.write_bytes_per_sec)
                     )
                     .into(),
-                    net_down_kbps: (stats.network.down_bytes_per_sec / KIB) as f32,
-                    net_up_kbps: (stats.network.up_bytes_per_sec / KIB) as f32,
-                    net_down_total_mb: (totals.net_down_bytes as f64 / MIB) as f32,
-                    net_up_total_mb: (totals.net_up_bytes as f64 / MIB) as f32,
-                    net_down_history_path: sparkline::sparkline_path(
-                        &net_down_values,
-                        0.0,
-                        net_max,
-                        100.0,
-                        24.0,
-                    )
-                    .into(),
-                    net_up_history_path: sparkline::sparkline_path(
-                        &net_up_values,
-                        0.0,
-                        net_max,
-                        100.0,
-                        24.0,
-                    )
-                    .into(),
-                    disk_used_gb: (stats.disk.used_bytes as f64 / GIB) as f32,
-                    disk_total_gb: (stats.disk.total_bytes as f64 / GIB) as f32,
-                    disk_read_mbps: (stats.disk.read_bytes_per_sec / MIB) as f32,
-                    disk_write_mbps: (stats.disk.write_bytes_per_sec / MIB) as f32,
-                    disk_read_total_mb: (totals.disk_read_bytes as f64 / MIB) as f32,
-                    disk_write_total_mb: (totals.disk_write_bytes as f64 / MIB) as f32,
-                    disk_read_history_path: sparkline::sparkline_path(
-                        &disk_read_values,
-                        0.0,
-                        disk_max,
-                        100.0,
-                        24.0,
-                    )
-                    .into(),
-                    disk_write_history_path: sparkline::sparkline_path(
-                        &disk_write_values,
-                        0.0,
-                        disk_max,
-                        100.0,
-                        24.0,
-                    )
-                    .into(),
+                    uptime: format_uptime(uptime_secs).into(),
+                    session_down_gb: (totals.net_down_bytes as f64 / GIB) as f32,
+                    session_up_gb: (totals.net_up_bytes as f64 / GIB) as f32,
                 });
             }
         }

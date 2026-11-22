@@ -28,6 +28,7 @@ struct MonitorState {
     current: Option<SystemStats>,
     history: VecDeque<SystemStats>,
     totals: SessionTotals,
+    adapter_kind: Option<&'static str>,
 }
 
 pub struct SysMonitor {
@@ -71,6 +72,12 @@ impl SysMonitor {
     /// it to have pushed anything.
     pub fn history(&self) -> Vec<SystemStats> {
         lock_or_recover(&self.state).history.iter().copied().collect()
+    }
+
+    /// "Wi-Fi" or "Ethernet" for the connected adapter, once the poller
+    /// has started; `None` if unknown.
+    pub fn adapter_kind(&self) -> Option<&'static str> {
+        lock_or_recover(&self.state).adapter_kind
     }
 
     /// Bytes transferred/read/written since the module started.

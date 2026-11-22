@@ -1,6 +1,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SystemStats {
     pub cpu_percent: f32,
+    /// Current effective clock in MHz; 0 when the counters are missing.
+    pub cpu_mhz: f32,
     pub ram_used_bytes: u64,
     pub ram_total_bytes: u64,
     pub ram_percent: f32,
@@ -41,6 +43,22 @@ pub struct DiskStats {
 
 // Only called from windows-gated pollers - genuinely unused elsewhere.
 #[cfg_attr(not(windows), allow(dead_code))]
+/// Effective CPU clock: the base `Processor Frequency` scaled by
+/// `% Processor Performance` (which exceeds 100 under boost), to whole MHz.
+pub fn effective_mhz(base_mhz: f64, performance_percent: f64) -> f32 {
+    (base_mhz * performance_percent / 100.0).round() as f32
+}
+
+/// The panel's label for an adapter's `IfType`: 71 is IEEE 802.11, 6 is
+/// Ethernet. Anything else (loopback, tunnels, cellular) has no label.
+pub fn adapter_kind(if_type: u32) -> Option<&'static str> {
+    match if_type {
+        71 => Some("Wi-Fi"),
+        6 => Some("Ethernet"),
+        _ => None,
+    }
+}
+
 pub fn clamp_percent(value: f64) -> f32 {
     value.clamp(0.0, 100.0) as f32
 }
@@ -85,6 +103,19 @@ pub fn busiest_adapter_percent<S: AsRef<str>>(instances: &[(S, f64)]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_is_base_scaled_by_performance() {
+        assert_eq!(effective_mhz(3000.0, 153.3), 4599.0);
+        assert_eq!(effective_mhz(0.0, 120.0), 0.0);
+    }
+
+    #[test]
+    fn adapter_kinds() {
+        assert_eq!(adapter_kind(71), Some("Wi-Fi"));
+        assert_eq!(adapter_kind(6), Some("Ethernet"));
+        assert_eq!(adapter_kind(24), None); // loopback
+    }
 
     #[test]
     fn gpu_percent_is_the_busiest_adapters_3d_load() {

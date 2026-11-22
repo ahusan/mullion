@@ -1,5 +1,6 @@
 pub mod accent;
 pub mod autostart;
+pub mod format;
 pub mod glass;
 pub mod hotkey_bindings;
 pub mod panel_position;

@@ -263,10 +263,12 @@ export component Chip inherits Rectangle {
 }
 
 // Icon tab strip: a recessed track; the active tab is a raised pill with
-// a 1px top highlight and an accent icon.
+// a 1px top highlight and an accent icon. The owner decides what `current`
+// is (it may fall back when a module is off), so a click only reports.
 export component TabStrip inherits Rectangle {
     in property <[TabItem]> tabs;
-    in-out property <int> current;
+    in property <int> current;
+    callback picked(int);
     background: Theme.tab-track;
     border-radius: 11px;
 
@@ -295,9 +297,50 @@ export component TabStrip inherits Rectangle {
             }
             touch := TouchArea {
                 clicked => {
-                    root.current = tab.id;
+                    root.picked(tab.id);
                 }
             }
         }
+    }
+}
+
+// A card's first line: dim label on the left, dim detail on the right.
+export component CardHeader inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> detail;
+    Text {
+        text: root.label;
+        font-size: 11px;
+        color: Theme.ink-2;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.detail;
+        font-size: 11px;
+        color: Theme.ink-2;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+// "18.4 of 32 GB": a big figure with a small dim suffix.
+export component Metric inherits HorizontalLayout {
+    in property <string> value;
+    in property <string> suffix;
+    in property <color> color: Theme.ink;
+    alignment: start;
+    spacing: 4px;
+    Text {
+        text: root.value;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.44px;
+        color: root.color;
+    }
+    if root.suffix != "": Text {
+        text: root.suffix;
+        font-size: 12px;
+        color: Theme.ink-2;
+        vertical-alignment: bottom;
     }
 }

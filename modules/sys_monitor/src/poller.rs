@@ -39,6 +39,8 @@ struct Counters {
     net_down: Vec<PDH_HCOUNTER>,
     net_up: Vec<PDH_HCOUNTER>,
     gpu_3d: Option<PDH_HCOUNTER>,
+    cpu_base_mhz: Option<PDH_HCOUNTER>,
+    cpu_performance: Option<PDH_HCOUNTER>,
 }
 
 impl Counters {
@@ -70,10 +72,18 @@ impl Counters {
         // Absent before Windows 10 1709, where NVML is the only source left.
         let gpu_3d = query.add("\\GPU Engine(*engtype_3D)\\Utilization Percentage");
 
+        // The clock Task Manager shows is the base frequency times the
+        // performance percentage (above 100 while boosting).
+        let cpu_base_mhz = query.add("\\Processor Information(_Total)\\Processor Frequency");
+        let cpu_performance =
+            query.add("\\Processor Information(_Total)\\% Processor Performance");
+
         Ok(Self {
             query,
             cpu,
             gpu_3d,
+            cpu_base_mhz,
+            cpu_performance,
             disk_read,
             disk_write,
             net_down,
@@ -100,6 +110,17 @@ impl Counters {
         };
 
         (cpu_percent, disk, network)
+    }
+
+    /// Reads values from the last `sample()`'s collect; 0 if unknown.
+    unsafe fn cpu_mhz(&self) -> f32 {
+        match (self.cpu_base_mhz, self.cpu_performance) {
+            (Some(base), Some(performance)) => crate::stats::effective_mhz(
+                self.query.value(base),
+                self.query.value(performance),
+            ),
+            _ => 0.0,
+        }
     }
 
     /// Reads values from the last `sample()`'s collect.
@@ -148,6 +169,7 @@ unsafe fn run(
         }
     };
     let gpu_source = GpuSource::open();
+    lock_or_recover(&state).adapter_kind = read_adapter_kind();
     let _ = ready_tx.send(Ok(()));
 
     loop {
@@ -192,6 +214,7 @@ unsafe fn run(
 
                 let sample = SystemStats {
                     cpu_percent,
+                    cpu_mhz: counters.cpu_mhz(),
                     ram_used_bytes,
                     ram_total_bytes,
                     ram_percent,
@@ -266,6 +289,39 @@ unsafe fn read_disk_capacity() -> (u64, u64) {
     (total_bytes.saturating_sub(total_free_bytes), total_bytes)
 }
 
+/// The kind of the first connected adapter that has a gateway, i.e. the
+/// one carrying traffic: "Wi-Fi" or "Ethernet". Read once at startup.
+fn read_adapter_kind() -> Option<&'static str> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows::Win32::Networking::WinSock::AF_UNSPEC;
+
+    let family = AF_UNSPEC.0 as u32;
+    let mut size = 0u32;
+    unsafe { GetAdaptersAddresses(family, GAA_FLAG_INCLUDE_GATEWAYS, None, None, &mut size) };
+    // u64 elements keep the buffer aligned for IP_ADAPTER_ADDRESSES_LH.
+    let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+    let head = buffer.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+    let status = unsafe {
+        GetAdaptersAddresses(family, GAA_FLAG_INCLUDE_GATEWAYS, None, Some(head), &mut size)
+    };
+    if status != 0 {
+        return None;
+    }
+    let mut current = head as *const IP_ADAPTER_ADDRESSES_LH;
+    while let Some(adapter) = unsafe { current.as_ref() } {
+        if adapter.OperStatus == IfOperStatusUp && !adapter.FirstGatewayAddress.is_null() {
+            if let Some(kind) = crate::stats::adapter_kind(adapter.IfType) {
+                return Some(kind);
+            }
+        }
+        current = adapter.Next;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,12 +338,16 @@ mod tests {
             let (cpu, _, network) = counters.sample();
             let gpu = counters.gpu_percent();
             let instances = counters.gpu_3d.map(|c| counters.query.array(c).len());
+            let mhz = counters.cpu_mhz();
             eprintln!(
-                "cpu {cpu:.1}% gpu {gpu:?} over {instances:?} instances, net down {:.0} B/s",
-                network.down_bytes_per_sec
+                "cpu {cpu:.1}% at {mhz} MHz, gpu {gpu:?} over {instances:?} instances, net down {:.0} B/s via {:?}",
+                network.down_bytes_per_sec,
+                read_adapter_kind()
             );
             assert!((0.0..=100.0).contains(&cpu));
+            assert!(mhz > 0.0, "CPU clock counters should read on any Windows 10+ machine");
             assert!(gpu.is_none_or(|p| (0.0..=100.0).contains(&p)));
         }
     }
 }
+
