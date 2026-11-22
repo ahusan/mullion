@@ -543,9 +543,18 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             padding: 4px;
                             padding-top: 8px;
-                            spacing: 6px;
+                            spacing: 4px;
+                            Icon {
+                                name: "chev";
+                                width: 11px;
+                                height: 11px;
+                                y: (parent.height - self.height) / 2;
+                                tint: Theme.ink-3;
+                                transform-rotation: hidden-open ? 90deg : 0deg;
+                                animate transform-rotation { duration: 120ms; }
+                            }
                             Text {
-                                text: (hidden-open ? "\u{25be} " : "\u{25b8} ") + "Hidden apps (" + hidden-sessions.length + ")";
+                                text: "Hidden apps (" + hidden-sessions.length + ")";
                                 font-size: 11.5px;
                                 color: Theme.ink-3;
                             }
@@ -768,6 +777,7 @@ export component MainWindow inherits Window {
                     for monitor in displays: Card {
                         property <bool> ddc: monitor.brightness-available || monitor.contrast-available;
                         spacing: 0px;
+                        opacity: ddc ? 1 : 0.55;
 
                         HorizontalLayout {
                             spacing: 10px;

@@ -13,7 +13,7 @@ module holds no threads, hooks or handles.
 | Module | What it does | Default |
 | --- | --- | --- |
 | Clipboard History | Recent clips (snippets planned) | on |
-| Per-App Volume Mixer | Master volume plus a slider and mute per app | on |
+| Per-App Volume Mixer | Master volume plus every app inline, with app icons | on |
 | System Monitor | CPU, RAM, GPU, network and disk, with sparklines | on |
 | Window Snapping | Snap windows to half-screen zones by hotkey | on |
 | App Switcher | Alt-tab replacement with live previews | on |
