@@ -22,10 +22,14 @@ impl ModuleRegistry {
         for module in &mut self.modules {
             if toggles.get(module.name()) {
                 if let Err(e) = module.init() {
-                    eprintln!(
-                        "mullion: failed to start module '{}': {e}",
+                    // To the log, not just stderr: this is exactly the
+                    // failure a user reports as "I turned it on and
+                    // nothing happened", and in a release build stderr
+                    // goes nowhere.
+                    crate::diagnostics::log(&format!(
+                        "failed to start module '{}': {e}",
                         module.name()
-                    );
+                    ));
                 }
             }
         }

@@ -5,3 +5,5 @@
 
 # Installer output
 /dist/
+/docs/plans/
+/.superpowers/
