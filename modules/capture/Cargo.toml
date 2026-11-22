@@ -8,6 +8,7 @@ license.workspace = true
 mullion-module-api = { path = "../../module-api" }
 serde = { version = "1.0.229", features = ["derive"] }
 mullion-hotkeys = { path = "../../hotkeys" }
+clipboard = { path = "../clipboard" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target."cfg(windows)".dependencies]

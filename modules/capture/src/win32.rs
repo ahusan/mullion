@@ -234,6 +234,11 @@ unsafe fn capture_primary_monitor_inner(output_dir: &Path) -> Result<PathBuf, Mo
     image
         .save(&path)
         .map_err(|e| ModuleError(format!("failed to save {}: {e}", path.display())))?;
+    // On the clipboard too, so it's one Ctrl+V away; the clipboard listener
+    // records it in the history. A busy clipboard doesn't fail the capture.
+    if let Err(e) = clipboard::set_image(&image) {
+        eprintln!("capture: couldn't put the capture on the clipboard: {}", e.0);
+    }
 
     #[cfg(debug_assertions)]
     eprintln!("capture: saved {}", path.display());
