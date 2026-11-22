@@ -51,15 +51,16 @@ commit each installer came from and the checksum it produced.
 Settings live in `%APPDATA%\Mullion\config.toml` and survive uninstalling. An
 existing `vorssaint-win` config is picked up automatically on first run.
 
-Hotkeys are listed in Settings and rebound by editing `config.toml` — for
-example:
+Hotkeys are listed in Settings and rebound by editing `config.toml` while
+Mullion is closed (it saves over edits made while it runs) — for example:
 
 ```toml
 [hotkeys]
 "capture.screen" = "Ctrl+Shift+4"
 ```
 
-If something goes wrong, `%APPDATA%\Mullion\mullion.log` records it. The app
+A file that fails to parse is kept as `config.toml.bad` and Mullion starts
+on defaults. If something goes wrong, `%APPDATA%\Mullion\mullion.log` records it. The app
 has no console, so that file is the only place errors surface.
 
 ## Building
