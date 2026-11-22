@@ -44,6 +44,17 @@ const DASHBOARD_MODULES: &[&str] = &[
     "display_control",
 ];
 
+/// Rebindable actions, in the order they appear in Settings, paired with
+/// the label shown next to each chord.
+const HOTKEY_DESCRIPTIONS: &[(&str, &str)] = &[
+    ("window_snap.left", "Snap window left"),
+    ("window_snap.right", "Snap window right"),
+    ("window_snap.up", "Snap window to top"),
+    ("window_snap.down", "Snap window to bottom"),
+    ("capture.screen", "Capture the screen"),
+    ("switcher.next", "Switch to previous window"),
+];
+
 /// Stats the user can opt into showing in the tray icon's hover tooltip -
 /// all sourced from sys_monitor, in Settings' checkbox display order.
 const TRAY_READOUTS: &[(&str, &str)] = &[
@@ -854,6 +865,18 @@ where
 }
 
 fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, settings: &Settings) {
+    let hotkey_rows: Vec<HotkeyRow> = HOTKEY_DESCRIPTIONS
+        .iter()
+        .filter_map(|(action, description)| {
+            let binding = settings.hotkeys.get(action)?;
+            Some(HotkeyRow {
+                description: (*description).into(),
+                binding: binding.to_string().into(),
+            })
+        })
+        .collect();
+    window.set_hotkeys(Rc::new(slint::VecModel::from(hotkey_rows)).into());
+
     window.set_autostart_enabled(mullion_core::autostart::is_enabled());
     let rows: Vec<ModuleRow> = registry
         .names()
@@ -1192,5 +1215,24 @@ fn description(id: &str) -> &'static str {
         "wsl_monitor" => "CPU, RAM, and disk usage for your running WSL distros.",
         "display_control" => "Per-monitor brightness and contrast over DDC/CI. Reliability varies by monitor - off by default.",
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_has_a_settings_description() {
+        for (action, _) in mullion_core::hotkey_bindings::HotkeyBindings::ACTIONS {
+            assert!(
+                HOTKEY_DESCRIPTIONS.iter().any(|(id, _)| id == action),
+                "{action} is rebindable but invisible in Settings"
+            );
+        }
+        assert_eq!(
+            HOTKEY_DESCRIPTIONS.len(),
+            mullion_core::hotkey_bindings::HotkeyBindings::ACTIONS.len()
+        );
     }
 }

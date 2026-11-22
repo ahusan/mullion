@@ -8,6 +8,11 @@ export struct ModuleRow {
     running: bool,
 }
 
+export struct HotkeyRow {
+    description: string,
+    binding: string,
+}
+
 export struct TrayReadoutRow {
     key: string,
     label: string,
@@ -22,6 +27,7 @@ export component SettingsWindow inherits Window {
 
     in property <[ModuleRow]> modules;
     in property <[TrayReadoutRow]> tray_readouts;
+    in property <[HotkeyRow]> hotkeys;
     in property <bool> autostart_enabled;
     in property <string> autostart_error;
 
@@ -141,6 +147,42 @@ export component SettingsWindow inherits Window {
                     text: autostart_error;
                     font-size: 11px;
                     color: #d97757;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    height: 1px;
+                }
+
+                Text {
+                    text: "Hotkeys";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: #e0e0e0;
+                }
+
+                for row in hotkeys: HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: row.description;
+                        font-size: 13px;
+                        color: #e0e0e0;
+                        horizontal-stretch: 1;
+                    }
+
+                    Text {
+                        text: row.binding;
+                        font-size: 13px;
+                        font-family: "Consolas";
+                        color: #b0b0b0;
+                    }
+                }
+
+                Text {
+                    text: "Edit these in config.toml, then restart Mullion.";
+                    font-size: 11px;
+                    color: #888888;
                     wrap: word-wrap;
                 }
             }
