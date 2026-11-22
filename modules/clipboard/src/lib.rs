@@ -1,6 +1,7 @@
 mod settings;
 pub use settings::Settings;
 mod history;
+pub mod image_codec;
 pub mod store;
 
 #[cfg(windows)]
