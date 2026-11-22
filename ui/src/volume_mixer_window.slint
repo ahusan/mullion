@@ -14,8 +14,8 @@ export component VolumeMixerWindow inherits Window {
     preferred-height: 560px;
     background: #161616;
 
-    in property <float> master_volume;
-    in property <bool> master_muted;
+    in-out property <float> master_volume;
+    in-out property <bool> master_muted;
     in property <[AudioSessionRow]> sessions;
     in property <[AudioSessionRow]> hidden_sessions;
 
@@ -54,7 +54,7 @@ export component VolumeMixerWindow inherits Window {
                     Slider {
                         minimum: 0;
                         maximum: 1;
-                        value: master_volume;
+                        value <=> master_volume;
                         changed(new-value) => {
                             set-master-volume(new-value);
                         }
@@ -82,7 +82,7 @@ export component VolumeMixerWindow inherits Window {
 
                     CheckBox {
                         text: "Mute";
-                        checked: master_muted;
+                        checked <=> master_muted;
                         toggled => {
                             toggle-master-mute(self.checked);
                         }
@@ -133,7 +133,7 @@ export component VolumeMixerWindow inherits Window {
                             Slider {
                                 minimum: 0;
                                 maximum: 1;
-                                value: session.volume;
+                                value <=> session.volume;
                                 changed(new-value) => {
                                     set-volume(session.pid, new-value);
                                 }
@@ -155,7 +155,7 @@ export component VolumeMixerWindow inherits Window {
 
                             CheckBox {
                                 text: "Mute";
-                                checked: session.muted;
+                                checked <=> session.muted;
                                 toggled => {
                                     toggle-mute(session.pid, self.checked);
                                 }

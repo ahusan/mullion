@@ -173,8 +173,8 @@ export component MainWindow inherits Window {
     in property <int> clipboard_count;
     in property <string> clipboard_latest_preview;
     in property <[VolumeSessionRow]> volume_sessions;
-    in property <float> master_volume;
-    in property <bool> master_muted;
+    in-out property <float> master_volume;
+    in-out property <bool> master_muted;
     in property <SystemStatsRow> system_stats;
     in property <[WslDistroRow]> wsl_distros;
     in property <string> last_capture_path;
@@ -437,7 +437,7 @@ export component MainWindow inherits Window {
                         Slider {
                             minimum: 0;
                             maximum: 1;
-                            value: master-volume;
+                            value <=> master-volume;
                             changed(new-value) => {
                                 set-master-volume(new-value);
                             }
@@ -451,7 +451,7 @@ export component MainWindow inherits Window {
 
                         CheckBox {
                             text: "Mute";
-                            checked: master-muted;
+                            checked <=> master-muted;
                             toggled => {
                                 toggle-master-mute(self.checked);
                             }
