@@ -7,7 +7,7 @@ pub mod store;
 #[cfg(windows)]
 mod win32;
 
-pub use history::{is_private, preview, relative_time, ClipboardHistory, Entry, EntryKind};
+pub use history::{is_private, is_spreadsheet_copy, preview, relative_time, ClipboardHistory, Entry, EntryKind};
 
 use mullion_module_api::lock_or_recover;
 use mullion_module_api::{Module, ModuleError};

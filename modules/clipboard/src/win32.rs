@@ -3,7 +3,7 @@
 //! clipboard reading, decoding, PNG encoding and disk writes happen here,
 //! never on the UI thread.
 
-use crate::history::{is_private, ClipboardHistory, Entry, EntryKind, PRIVACY_FORMATS};
+use crate::history::{is_private, is_spreadsheet_copy, ClipboardHistory, Entry, EntryKind, PRIVACY_FORMATS, SPREADSHEET_FORMATS};
 use crate::image_codec::{dib_to_rgba, pixel_hash, png_to_rgba, rgba_to_dib, rgba_to_png};
 use crate::store::Store;
 use crate::Shared;
@@ -275,10 +275,23 @@ unsafe fn read_open_clipboard() -> Option<Copied> {
         return None;
     }
 
-    let image = clipboard_bytes(registered("PNG"))
-        .and_then(|png| png_to_rgba(&png))
-        .or_else(|| clipboard_bytes(CF_DIBV5.0 as u32).and_then(|dib| dib_to_rgba(&dib)))
-        .or_else(|| clipboard_bytes(CF_DIB.0 as u32).and_then(|dib| dib_to_rgba(&dib)));
+    // Spreadsheet cells come with a picture of themselves; the text is the
+    // data, so it wins. Anything else with an image is an image.
+    let cells: Vec<&str> = SPREADSHEET_FORMATS
+        .iter()
+        .copied()
+        .filter(|name| IsClipboardFormatAvailable(registered(name)).is_ok())
+        .collect();
+    let text_wins = is_spreadsheet_copy(&cells) && IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok();
+
+    let image = if text_wins {
+        None
+    } else {
+        clipboard_bytes(registered("PNG"))
+            .and_then(|png| png_to_rgba(&png))
+            .or_else(|| clipboard_bytes(CF_DIBV5.0 as u32).and_then(|dib| dib_to_rgba(&dib)))
+            .or_else(|| clipboard_bytes(CF_DIB.0 as u32).and_then(|dib| dib_to_rgba(&dib)))
+    };
     if let Some(image) = image {
         return Some(Copied::Image(image));
     }

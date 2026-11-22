@@ -189,6 +189,16 @@ pub fn is_private(formats: &[(&str, Option<u32>)]) -> bool {
     })
 }
 
+/// Formats Excel and LibreOffice Calc put on a cell copy, beside the text
+/// and a picture of the cells.
+pub const SPREADSHEET_FORMATS: &[&str] = &["Csv", "Biff5", "Biff8", "Biff12", "XML Spreadsheet"];
+
+/// True when a copy is spreadsheet cells: it records as text (searchable,
+/// pastes back as data), not as the picture the app adds beside it.
+pub fn is_spreadsheet_copy(formats: &[&str]) -> bool {
+    formats.iter().any(|f| SPREADSHEET_FORMATS.contains(f))
+}
+
 /// A single-line, length-capped preview of a clipboard entry - collapses
 /// every run of whitespace (including embedded newlines) into a single
 /// space, so a many-line paste can't blow out a fixed-height list row.
@@ -340,6 +350,14 @@ mod tests {
         assert!(!is_private(&[("CanIncludeInClipboardHistory", Some(1))]));
         assert!(!is_private(&[("PNG", None)]));
         assert!(!is_private(&[]));
+    }
+
+    #[test]
+    fn spreadsheet_copies_are_text() {
+        assert!(is_spreadsheet_copy(&["Csv"]));
+        assert!(is_spreadsheet_copy(&["Biff12", "XML Spreadsheet"]));
+        assert!(!is_spreadsheet_copy(&["PNG"]));
+        assert!(!is_spreadsheet_copy(&[]));
     }
 
     #[test]
