@@ -1,6 +1,7 @@
 mod settings;
 pub use settings::Settings;
 mod history;
+pub mod store;
 
 #[cfg(windows)]
 mod win32;
