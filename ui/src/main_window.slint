@@ -273,23 +273,25 @@ export component MainWindow inherits Window {
                             Metric {
                                 value: Math.round(system-stats.cpu-percent) + "%";
                             }
-                            Sparkline {
-                                line-commands: system-stats.cpu-line;
-                                fill-commands: system-stats.cpu-fill;
-                            }
-                            // One bar per logical processor, load right now.
-                            if system-stats.cpu-threads.length > 0: HorizontalLayout {
-                                height: 14px;
-                                spacing: 1px;
-                                for load in system-stats.cpu-threads: Rectangle {
-                                    border-radius: 1px;
-                                    background: Theme.bar-track;
-                                    Rectangle {
-                                        height: max(1px, parent.height * load / 100);
-                                        y: parent.height - self.height;
-                                        border-radius: 1px;
-                                        background: Theme.accent;
+                            // Each logical processor's load right now, as bars
+                            // behind the total's line, on the same 0-100 scale.
+                            Rectangle {
+                                height: 30px;
+                                HorizontalLayout {
+                                    spacing: 1px;
+                                    for load in system-stats.cpu-threads: Rectangle {
+                                        Rectangle {
+                                            height: parent.height * load / 100;
+                                            y: parent.height - self.height;
+                                            border-radius: 1px;
+                                            background: Theme.thread-bar;
+                                        }
                                     }
+                                }
+                                Sparkline {
+                                    width: 100%;
+                                    line-commands: system-stats.cpu-line;
+                                    fill-commands: system-stats.cpu-fill;
                                 }
                             }
                         }
@@ -307,11 +309,6 @@ export component MainWindow inherits Window {
                             Sparkline {
                                 line-commands: system-stats.gpu-available ? system-stats.gpu-line : "";
                                 fill-commands: system-stats.gpu-available ? system-stats.gpu-fill : "";
-                            }
-                            // Takes up the height the CPU card's thread bars
-                            // add, so both cards' rows line up.
-                            Rectangle {
-                                vertical-stretch: 1;
                             }
                         }
                     }
