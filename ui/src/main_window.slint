@@ -28,7 +28,8 @@ export struct SystemStatsRow {
     cpu_fill: string,
     gpu_available: bool,
     gpu_percent: float,
-    gpu_temp_c: float,
+    gpu_detail: string,
+    cpu_threads: [float],
     gpu_line: string,
     gpu_fill: string,
     ram_used_gb: float,
@@ -276,13 +277,28 @@ export component MainWindow inherits Window {
                                 line-commands: system-stats.cpu-line;
                                 fill-commands: system-stats.cpu-fill;
                             }
+                            // One bar per logical processor, load right now.
+                            if system-stats.cpu-threads.length > 0: HorizontalLayout {
+                                height: 14px;
+                                spacing: 1px;
+                                for load in system-stats.cpu-threads: Rectangle {
+                                    border-radius: 1px;
+                                    background: Theme.bar-track;
+                                    Rectangle {
+                                        height: max(1px, parent.height * load / 100);
+                                        y: parent.height - self.height;
+                                        border-radius: 1px;
+                                        background: Theme.accent;
+                                    }
+                                }
+                            }
                         }
                         Card {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             CardHeader {
                                 label: "GPU";
-                                detail: system-stats.gpu-available && system-stats.gpu-temp-c > 0 ? Math.round(system-stats.gpu-temp-c) + "\u{b0}C" : "";
+                                detail: system-stats.gpu-available ? system-stats.gpu-detail : "";
                             }
                             Metric {
                                 value: system-stats.gpu-available ? Math.round(system-stats.gpu-percent) + "%" : "\u{2014}";
@@ -291,6 +307,11 @@ export component MainWindow inherits Window {
                             Sparkline {
                                 line-commands: system-stats.gpu-available ? system-stats.gpu-line : "";
                                 fill-commands: system-stats.gpu-available ? system-stats.gpu-fill : "";
+                            }
+                            // Takes up the height the CPU card's thread bars
+                            // add, so both cards' rows line up.
+                            Rectangle {
+                                vertical-stretch: 1;
                             }
                         }
                     }

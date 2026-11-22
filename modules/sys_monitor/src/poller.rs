@@ -34,6 +34,7 @@ impl PollerHandle {
 struct Counters {
     query: PdhQuery,
     cpu: PDH_HCOUNTER,
+    cpu_threads: Option<PDH_HCOUNTER>,
     disk_read: Option<PDH_HCOUNTER>,
     disk_write: Option<PDH_HCOUNTER>,
     net_down: Vec<PDH_HCOUNTER>,
@@ -54,6 +55,10 @@ impl Counters {
             .add("\\Processor Information(_Total)\\% Processor Utility")
             .or_else(|| query.add("\\Processor(_Total)\\% Processor Time"))
             .ok_or_else(|| ModuleError("CPU counter unavailable".to_string()))?;
+        // The same, per logical processor, for the CPU card's thread bars.
+        let cpu_threads = query
+            .add("\\Processor Information(*)\\% Processor Utility")
+            .or_else(|| query.add("\\Processor(*)\\% Processor Time"));
         // Primes the rate counters' baseline sample - the CPU counter and
         // the Bytes/sec counters below only report a meaningful value from
         // the second collection onward.
@@ -81,6 +86,7 @@ impl Counters {
         Ok(Self {
             query,
             cpu,
+            cpu_threads,
             gpu_3d,
             cpu_base_mhz,
             cpu_performance,
@@ -110,6 +116,13 @@ impl Counters {
         };
 
         (cpu_percent, disk, network)
+    }
+
+    /// Reads values from the last `sample()`'s collect; empty if unknown.
+    unsafe fn cpu_threads(&self) -> Vec<f32> {
+        self.cpu_threads
+            .map(|c| crate::stats::thread_loads(&self.query.array(c)))
+            .unwrap_or_default()
     }
 
     /// Reads values from the last `sample()`'s collect; 0 if unknown.
@@ -169,7 +182,7 @@ unsafe fn run(
         }
     };
     let gpu_source = GpuSource::open();
-    let adapter_temps = crate::adapter_temp::AdapterTemps::open();
+    let adapter_perf = crate::adapter_perf::AdapterPerf::open();
     lock_or_recover(&state).adapter_kind = read_adapter_kind();
     let _ = ready_tx.send(Ok(()));
 
@@ -182,17 +195,17 @@ unsafe fn run(
                     read_ram().unwrap_or((0, 0, 0.0));
 
                 // Load from PDH and temperature from WDDM, both for any
-                // vendor; NVML stands in for either where Windows has none
-                // (temp_c 0 = unknown).
+                // vendor; NVML stands in for either where Windows has none,
+                // and adds watts, which Windows doesn't report (0 = unknown).
                 let nvml = gpu_source.as_ref().and_then(GpuSource::sample);
                 let pdh_percent = counters.gpu_percent();
+                let wddm = adapter_perf.read();
                 let gpu = GpuStats {
                     available: pdh_percent.is_some() || nvml.is_some(),
-                    percent: pdh_percent.or(nvml.map(|(percent, _)| percent)).unwrap_or(0.0),
-                    temp_c: adapter_temps
-                        .read()
-                        .or(nvml.map(|(_, temp_c)| temp_c))
-                        .unwrap_or(0.0),
+                    percent: pdh_percent.or(nvml.map(|(percent, _, _)| percent)).unwrap_or(0.0),
+                    temp_c: wddm.temp_c.or(nvml.map(|(_, temp_c, _)| temp_c)).unwrap_or(0.0),
+                    power_w: nvml.map(|(_, _, power_w)| power_w).unwrap_or(0.0),
+                    power_percent: wddm.power_percent.unwrap_or(0.0),
                 };
 
                 #[cfg(debug_assertions)]
@@ -227,8 +240,10 @@ unsafe fn run(
                     network,
                     disk,
                 };
+                let cpu_threads = counters.cpu_threads();
 
                 let mut state = lock_or_recover(&state);
+                state.cpu_threads = cpu_threads;
                 history::push_capped(&mut state.history, history::HISTORY_CAPACITY, sample);
                 state.totals = history::accumulate_session_totals(
                     state.totals,
@@ -342,6 +357,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(500));
             let (cpu, _, network) = counters.sample();
             let gpu = counters.gpu_percent();
+            let threads = std::thread::available_parallelism().map_or(0, |n| n.get());
+            assert_eq!(counters.cpu_threads().len(), threads, "one bar per logical processor");
             let instances = counters.gpu_3d.map(|c| counters.query.array(c).len());
             let mhz = counters.cpu_mhz();
             eprintln!(

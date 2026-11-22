@@ -4,7 +4,7 @@ mod history;
 mod stats;
 
 #[cfg(windows)]
-mod adapter_temp;
+mod adapter_perf;
 #[cfg(windows)]
 mod gpu;
 #[cfg(windows)]
@@ -31,6 +31,8 @@ struct MonitorState {
     history: VecDeque<SystemStats>,
     totals: SessionTotals,
     adapter_kind: Option<&'static str>,
+    /// Latest load per logical processor; not kept in history.
+    cpu_threads: Vec<f32>,
 }
 
 pub struct SysMonitor {
@@ -74,6 +76,13 @@ impl SysMonitor {
     /// it to have pushed anything.
     pub fn history(&self) -> Vec<SystemStats> {
         lock_or_recover(&self.state).history.iter().copied().collect()
+    }
+
+    /// Load per logical processor (0-100) from the latest sample, in
+    /// processor order. Empty until the first sample or where Windows has
+    /// no per-processor counters.
+    pub fn cpu_threads(&self) -> Vec<f32> {
+        lock_or_recover(&self.state).cpu_threads.clone()
     }
 
     /// "Wi-Fi" or "Ethernet" for the connected adapter, once the poller

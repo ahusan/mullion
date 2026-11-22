@@ -11,16 +11,35 @@ pub struct SystemStats {
     pub disk: DiskStats,
 }
 
-/// GPU load and temperature for any vendor: load from the PDH GPU Engine
-/// counters, temperature from WDDM (`adapter_temp`), with NVML filling in
-/// where Windows has neither. `available` is false only when no source has
-/// a load reading; `temp_c` is 0 when none has a temperature - never a
-/// startup error for the module.
+/// GPU load, temperature and power for any vendor: load from the PDH GPU
+/// Engine counters, temperature and power from WDDM (`adapter_perf`), with
+/// NVML filling in where Windows has none. `available` is false only when
+/// no source has a load reading; every other field is 0 when unknown -
+/// never a startup error for the module.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct GpuStats {
     pub available: bool,
     pub percent: f32,
     pub temp_c: f32,
+    /// Board power in watts, from NVML (NVIDIA only).
+    pub power_w: f32,
+    /// Power as a share of the card's power limit, from WDDM. Windows
+    /// reports no watts, so this is all a Radeon or Intel card gets.
+    pub power_percent: f32,
+}
+
+impl GpuStats {
+    /// The GPU card's header: "51°C · 38 W", or "51°C · 14% power" where
+    /// only Windows' share of the power limit is known.
+    pub fn detail(&self) -> String {
+        let temp = (self.temp_c > 0.0).then(|| format!("{}\u{b0}C", self.temp_c.round()));
+        let power = if self.power_w > 0.0 {
+            Some(format!("{} W", self.power_w.round()))
+        } else {
+            (self.power_percent > 0.0).then(|| format!("{}% power", self.power_percent.round()))
+        };
+        [temp, power].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+    }
 }
 
 /// Combined throughput across every network adapter PDH reports - there's
@@ -63,6 +82,27 @@ pub fn clamp_percent(value: f64) -> f32 {
     value.clamp(0.0, 100.0) as f32
 }
 
+// Only called from the windows-gated poller.
+#[cfg_attr(not(windows), allow(dead_code))]
+/// Per-logical-processor load from a wildcard `Processor Information`
+/// (instances "group,index") or `Processor` ("index") counter, in processor
+/// order. The "_Total" rows are dropped.
+pub fn thread_loads<S: AsRef<str>>(instances: &[(S, f64)]) -> Vec<f32> {
+    let mut threads: Vec<(Vec<u32>, f32)> = instances
+        .iter()
+        .filter_map(|(name, value)| {
+            let key = name
+                .as_ref()
+                .split(',')
+                .map(|part| part.parse().ok())
+                .collect::<Option<Vec<u32>>>()?;
+            Some((key, clamp_percent(*value)))
+        })
+        .collect();
+    threads.sort_by(|a, b| a.0.cmp(&b.0));
+    threads.into_iter().map(|(_, load)| load).collect()
+}
+
 /// Whether a `Network Interface` counter path names a real adapter.
 /// Hyper-V/WSL virtual switches, loopback and tunnel pseudo-interfaces carry
 /// traffic the physical NIC already counted, so including them inflates the
@@ -103,6 +143,31 @@ pub fn busiest_adapter_percent<S: AsRef<str>>(instances: &[(S, f64)]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thread_loads_drop_totals_and_follow_processor_order() {
+        let instances = [
+            ("_Total", 50.0),
+            ("0,_Total", 50.0),
+            ("0,10", 30.0),
+            ("0,2", 120.0),
+            ("1,0", 5.0),
+            ("0,0", -1.0),
+        ];
+        assert_eq!(thread_loads(&instances), vec![0.0, 100.0, 30.0, 5.0]);
+        // "\Processor(*)" instances are plain indices.
+        assert_eq!(thread_loads(&[("1", 20.0), ("0", 10.0), ("_Total", 15.0)]), vec![10.0, 20.0]);
+    }
+
+    #[test]
+    fn gpu_detail_prefers_watts_and_skips_unknowns() {
+        let gpu = |temp_c, power_w, power_percent| GpuStats { available: true, percent: 0.0, temp_c, power_w, power_percent };
+        assert_eq!(gpu(51.0, 38.4, 13.0).detail(), "51\u{b0}C \u{b7} 38 W");
+        assert_eq!(gpu(51.0, 0.0, 14.4).detail(), "51\u{b0}C \u{b7} 14% power");
+        assert_eq!(gpu(0.0, 0.0, 14.4).detail(), "14% power");
+        assert_eq!(gpu(51.0, 0.0, 0.0).detail(), "51\u{b0}C");
+        assert_eq!(gpu(0.0, 0.0, 0.0).detail(), "");
+    }
 
     #[test]
     fn clock_is_base_scaled_by_performance() {
