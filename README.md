@@ -12,12 +12,12 @@ module holds no threads, hooks or handles.
 
 | Module | What it does | Default |
 | --- | --- | --- |
-| Clipboard History | Recent clips (snippets planned) | on |
+| Clipboard History | The last 200 copies, text and images, searchable and kept across restarts | on |
 | Per-App Volume Mixer | Master volume plus every app inline, with app icons | on |
 | System Monitor | CPU, RAM, GPU, network and disk, with sparklines | on |
 | Window Snapping | Snap windows to half-screen zones by hotkey | on |
 | App Switcher | Alt-tab replacement with live previews | on |
-| Screen Capture | Full-screen capture (region and window planned) | on |
+| Screenshots | Your recent snips in a grid, one click to copy again; full-screen capture by hotkey | on |
 | WSL Monitor | Per-distro CPU/RAM/disk, which Task Manager can't show | off |
 | Display Control | Monitor brightness and contrast over DDC/CI | off |
 

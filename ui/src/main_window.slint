@@ -18,6 +18,99 @@ export struct ClipRow {
     age: string,
 }
 
+// The Screenshots grid goes two to a row.
+export struct ShotPair {
+    left: ClipRow,
+    right: ClipRow,
+    has-right: bool,
+}
+
+// One of the Screenshots tab's two big buttons.
+component ActionCard inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> hint;
+    callback clicked();
+    height: 76px;
+    background: touch.has-hover ? Theme.card-hi : Theme.card;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    accessible-role: button;
+    accessible-label: root.label;
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                tint: Theme.accent;
+                width: 22px;
+                height: 22px;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.ink;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.hint;
+            font-size: 11px;
+            color: Theme.ink-3;
+            horizontal-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A screenshot thumbnail; clicking puts the full image on the clipboard.
+component ShotTile inherits Rectangle {
+    in property <ClipRow> shot;
+    in property <bool> copied;
+    callback clicked();
+    background: Theme.card;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent : Theme.card-border;
+    clip: true;
+    accessible-role: button;
+    accessible-label: "Copy screenshot " + root.shot.size;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.shot.thumb;
+        image-fit: cover;
+    }
+    Rectangle {
+        x: 6px;
+        y: parent.height - self.height - 6px;
+        width: age.preferred-width + 12px;
+        height: 18px;
+        border-radius: 9px;
+        background: #000000a0;
+        age := Text {
+            text: root.copied ? "Copied" : root.shot.age;
+            font-size: 10.5px;
+            color: root.copied ? Theme.accent : #ffffff;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export struct VolumeSessionRow {
     pid: int,
     process_name: string,
@@ -149,6 +242,7 @@ export component MainWindow inherits Window {
     in property <string> copied-id;
     property <bool> confirm-clear;
     in property <string> capture_hotkey;
+    in property <[ShotPair]> shots;
     in property <[VolumeSessionRow]> volume_sessions;
     in property <[VolumeSessionRow]> hidden_sessions;
     in property <string> output_device;
@@ -167,23 +261,24 @@ export component MainWindow inherits Window {
     // first enabled tab whenever `current-tab` points at one that isn't
     // enabled (the default 0 before anything is known, or a tab whose
     // module was turned off from Settings while the panel was open).
-    // 0 System (with WSL), 1 Volume, 2 Clipboard, 3 Capture, 5 Display.
+    // 0 System (with WSL), 1 Volume, 2 Clipboard, 3 Screenshots, 5 Display.
     property <int> current-tab: 0;
     property <int> effective-tab:
         (current-tab == 0 && (show-sys-monitor || show-wsl-monitor)) ? 0 :
         (current-tab == 1 && show-volume-mixer) ? 1 :
         (current-tab == 2 && show-clipboard) ? 2 :
-        (current-tab == 3 && show-capture) ? 3 :
+        (current-tab == 3 && (show-capture || show-clipboard)) ? 3 :
         (current-tab == 5 && show-display-control) ? 5 :
         (show-sys-monitor || show-wsl-monitor) ? 0 :
         show-volume-mixer ? 1 :
         show-clipboard ? 2 :
-        show-capture ? 3 :
+        (show-capture || show-clipboard) ? 3 :
         show-display-control ? 5 : -1;
 
     callback set-master-volume(float);
     callback toggle-master-mute(bool);
     callback capture-now();
+    callback snip-area();
     callback open-captures-folder();
     callback open-settings();
     callback set-volume(int, float);
@@ -837,62 +932,87 @@ export component MainWindow inherits Window {
                     alignment: start;
                     spacing: 6px;
 
-                    Rectangle {
-                        height: 96px;
-                        background: shot-touch.has-hover ? Theme.card-hi : Theme.card;
-                        border-radius: Theme.radius-card;
-                        border-width: 1px;
-                        border-color: Theme.card-border;
-                        accessible-role: button;
-                        accessible-label: "Capture screen";
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 6px;
-                            Icon {
-                                name: "cam";
-                                tint: Theme.accent;
-                                width: 26px;
-                                height: 26px;
-                                x: (parent.width - self.width) / 2;
-                            }
-                            Text {
-                                text: "Capture screen";
-                                font-size: 13px;
-                                font-weight: 600;
-                                color: Theme.ink;
-                                horizontal-alignment: center;
-                            }
-                            if capture-hotkey != "": Text {
-                                text: capture-hotkey;
-                                font-size: 11px;
-                                color: Theme.ink-3;
-                                horizontal-alignment: center;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ActionCard {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            icon: "snip";
+                            label: "Snip area";
+                            hint: "Win+Shift+S";
+                            clicked => {
+                                snip-area();
                             }
                         }
-                        shot-touch := TouchArea {
+                        if show-capture: ActionCard {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            icon: "mon";
+                            label: "Full screen";
+                            hint: capture-hotkey;
                             clicked => {
                                 capture-now();
                             }
                         }
                     }
 
-                    SectionLabel {
-                        text: "Last capture";
-                    }
-                    HorizontalLayout {
-                        padding-left: 4px;
-                        padding-right: 4px;
-                        Text {
-                            text: last-capture-path == "" ? "No captures yet" : last-capture-path;
-                            font-size: 11.5px;
-                            color: Theme.ink-3;
-                            overflow: elide;
+                    if show-clipboard || last-capture-path != "": HorizontalLayout {
+                        spacing: 10px;
+                        SectionLabel {
+                            padding-top: 0px;
+                            horizontal-stretch: 1;
+                            text: show-clipboard ? "Recent" : "";
+                        }
+                        if last-capture-path != "": TextButton {
+                            height: 24px;
+                            horizontal-stretch: 0;
+                            text: "Open folder";
+                            clicked => {
+                                open-captures-folder();
+                            }
                         }
                     }
-                    if last-capture-path != "": TextButton {
-                        text: "Open folder";
-                        clicked => {
-                            open-captures-folder();
+
+                    if show-clipboard && shots.length == 0: Text {
+                        x: 4px;
+                        text: "Snips you take show up here.";
+                        font-size: 12px;
+                        color: Theme.ink-3;
+                    }
+
+                    if show-clipboard: VerticalLayout {
+                        spacing: 6px;
+                        for pair in shots: HorizontalLayout {
+                            spacing: 6px;
+                            // 16:10 tiles, two to a row.
+                            height: (self.width - 6px) / 2 * 10 / 16;
+                            ShotTile {
+                                horizontal-stretch: 1;
+                                // Equal halves: no pull from the image's own size.
+                                preferred-width: 0px;
+                                min-width: 0px;
+                                shot: pair.left;
+                                copied: copied-id == pair.left.id;
+                                clicked => {
+                                    copy-clip(pair.left.id);
+                                }
+                            }
+                            if pair.has-right: ShotTile {
+                                horizontal-stretch: 1;
+                                // Equal halves: no pull from the image's own size.
+                                preferred-width: 0px;
+                                min-width: 0px;
+                                shot: pair.right;
+                                copied: copied-id == pair.right.id;
+                                clicked => {
+                                    copy-clip(pair.right.id);
+                                }
+                            }
+                            if !pair.has-right: Rectangle {
+                                horizontal-stretch: 1;
+                            }
                         }
                     }
                 }

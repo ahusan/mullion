@@ -26,6 +26,8 @@ struct DashboardModels {
     /// What `clips` was last built from: history generation, search query,
     /// and when (so the "2m ago" labels move on).
     clips_built: Rc<RefCell<Option<(u64, String, Instant)>>>,
+    /// The image entries, two to a row, for the Screenshots tab.
+    shots: Rc<slint::VecModel<ShotPair>>,
     tabs: Rc<slint::VecModel<TabItem>>,
 }
 
@@ -37,7 +39,7 @@ const PANEL_TABS: &[(i32, &[&str], &str, &str)] = &[
     (0, &["sys_monitor", "wsl_monitor"], "chart", "System"),
     (1, &["volume_mixer"], "vol", "Volume"),
     (2, &["clipboard"], "clip", "Clipboard"),
-    (3, &["capture"], "cam", "Capture"),
+    (3, &["capture", "clipboard"], "cam", "Screenshots"),
     (5, &["display_control"], "sun", "Display"),
 ];
 
@@ -119,6 +121,7 @@ fn main() {
     window.set_volume_sessions(models.volume_sessions.clone().into());
     window.set_hidden_sessions(models.hidden_sessions.clone().into());
     window.set_clips(models.clips.clone().into());
+    window.set_shots(models.shots.clone().into());
     refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
 
     let last_tray_rect: Rc<Cell<Option<mullion_core::panel_position::ScreenRect>>> =
@@ -242,6 +245,7 @@ fn main() {
             // The listener clears on its own thread; empty the rows now so
             // the click lands at once.
             models.clips.set_vec(Vec::new());
+            models.shots.set_vec(Vec::new());
             if let Some(window) = window_weak.upgrade() {
                 window.set_clipboard_count(0);
             }
@@ -280,6 +284,14 @@ fn main() {
             }
         });
     }
+
+    // The Windows snipping overlay; its snip lands in the history like
+    // any other copy.
+    window.on_snip_area(|| {
+        if let Err(e) = std::process::Command::new("explorer.exe").arg("ms-screenclip:").spawn() {
+            mullion_module_api::diagnostics::log(&format!("snip: {e}"));
+        }
+    });
 
     window.on_open_captures_folder({
         let window_weak = window.as_weak();
@@ -876,20 +888,34 @@ fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &Modul
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    window.set_clipboard_count(clipboard.search("").len() as i32);
-    let rows: Vec<ClipRow> = clipboard
-        .search(&query)
-        .into_iter()
-        .map(|e| ClipRow {
-            id: e.id.to_string().into(),
-            is_image: e.text.is_none(),
-            text: e.text.as_deref().map(|t| clipboard::preview(t, 160)).unwrap_or_default().into(),
-            thumb: e.thumb.as_deref().and_then(|p| slint::Image::load_from_path(p).ok()).unwrap_or_default(),
-            size: if e.text.is_none() { format!("{}\u{d7}{}", e.width, e.height) } else { String::new() }.into(),
-            age: clipboard::relative_time(now, e.copied_at).into(),
+    let row = |e: &clipboard::EntryView| ClipRow {
+        id: e.id.to_string().into(),
+        is_image: e.text.is_none(),
+        text: e.text.as_deref().map(|t| clipboard::preview(t, 160)).unwrap_or_default().into(),
+        thumb: e.thumb.as_deref().and_then(|p| slint::Image::load_from_path(p).ok()).unwrap_or_default(),
+        size: if e.text.is_none() { format!("{}\u{d7}{}", e.width, e.height) } else { String::new() }.into(),
+        age: clipboard::relative_time(now, e.copied_at).into(),
+    };
+    let all = clipboard.search("");
+    window.set_clipboard_count(all.len() as i32);
+    let rows: Vec<ClipRow> = if query.is_empty() {
+        all.iter().map(row).collect()
+    } else {
+        clipboard.search(&query).iter().map(row).collect()
+    };
+    sync_ordered_rows(&models.clips, rows, |r| r.id.clone());
+
+    // Screenshots: every image, newest first, two to a row.
+    let images: Vec<ClipRow> = all.iter().filter(|e| e.text.is_none()).map(row).collect();
+    let shots: Vec<ShotPair> = images
+        .chunks(2)
+        .map(|pair| ShotPair {
+            left: pair[0].clone(),
+            right: pair.get(1).cloned().unwrap_or_default(),
+            has_right: pair.len() == 2,
         })
         .collect();
-    sync_ordered_rows(&models.clips, rows, |r| r.id.clone());
+    sync_ordered_rows(&models.shots, shots, |p| (p.left.id.clone(), p.right.id.clone()));
 }
 
 /// Like `sync_rows`, but the model ends in `new_rows`' order: in place
@@ -1334,7 +1360,7 @@ fn description(id: &str) -> &'static str {
         "sys_monitor" => "Live CPU, RAM, GPU, network, and disk usage, on any GPU.",
         "window_snap" => "Snap the focused window to a screen half with a hotkey.",
         "switcher" => "Cycle recently used windows with a hotkey.",
-        "capture" => "Capture the primary monitor to a PNG with a hotkey or a button.",
+        "capture" => "Capture the primary monitor to a PNG, and onto the clipboard.",
         "wsl_monitor" => "CPU, RAM, and disk usage for your running WSL distros.",
         "display_control" => "Per-monitor brightness and contrast over DDC/CI. Reliability varies by monitor - off by default.",
         _ => "",
