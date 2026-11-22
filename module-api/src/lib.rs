@@ -1,3 +1,9 @@
+mod paths;
+mod sync;
+
+pub use paths::config_dir;
+pub use sync::lock_or_recover;
+
 use std::fmt;
 
 #[derive(Debug)]
