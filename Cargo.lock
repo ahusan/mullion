@@ -3243,6 +3243,7 @@ dependencies = [
  "capture",
  "clipboard",
  "display_control",
+ "mullion-hotkeys",
  "mullion-module-api",
  "raw-window-handle",
  "serde",

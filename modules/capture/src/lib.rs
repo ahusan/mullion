@@ -5,6 +5,7 @@ mod paths;
 #[cfg(windows)]
 mod win32;
 
+use mullion_hotkeys::Binding;
 use mullion_module_api::{Module, ModuleError};
 
 #[cfg(windows)]
@@ -12,10 +13,11 @@ use std::path::PathBuf;
 #[cfg(windows)]
 use mullion_hotkeys::HotkeyManager;
 
-#[derive(Default)]
 pub struct Capture {
     #[cfg_attr(not(windows), allow(dead_code))]
     settings: Settings,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    binding: Binding,
     #[cfg(windows)]
     handle: Option<win32::CaptureHandle>,
     #[cfg(not(windows))]
@@ -32,10 +34,14 @@ fn default_output_dir() -> PathBuf {
 }
 
 impl Capture {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings, binding: Binding) -> Self {
         Self {
             settings,
-            ..Self::default()
+            binding,
+            #[cfg(windows)]
+            handle: None,
+            #[cfg(not(windows))]
+            running: false,
         }
     }
 
@@ -84,7 +90,7 @@ impl Module for Capture {
             .output_dir
             .clone()
             .unwrap_or_else(default_output_dir);
-        self.handle = Some(win32::spawn(&manager, output_dir)?);
+        self.handle = Some(win32::spawn(&manager, output_dir, self.binding)?);
         Ok(())
     }
 

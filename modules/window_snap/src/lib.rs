@@ -1,19 +1,35 @@
 mod zones;
 
+pub use zones::SnapZone;
+
 #[cfg(windows)]
 mod win32;
 
+use mullion_hotkeys::Binding;
 use mullion_module_api::{Module, ModuleError};
 
 #[cfg(windows)]
 use mullion_hotkeys::{HotkeyHandle, HotkeyManager};
 
-#[derive(Default)]
 pub struct WindowSnap {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    bindings: [(Binding, SnapZone); 4],
     #[cfg(windows)]
     handles: Vec<HotkeyHandle>,
     #[cfg(not(windows))]
     running: bool,
+}
+
+impl WindowSnap {
+    pub fn new(bindings: [(Binding, SnapZone); 4]) -> Self {
+        Self {
+            bindings,
+            #[cfg(windows)]
+            handles: Vec::new(),
+            #[cfg(not(windows))]
+            running: false,
+        }
+    }
 }
 
 impl Module for WindowSnap {
@@ -31,7 +47,7 @@ impl Module for WindowSnap {
             return Ok(());
         }
         let manager = HotkeyManager::shared()?;
-        self.handles = win32::register_all(&manager)?;
+        self.handles = win32::register_all(&manager, self.bindings)?;
         Ok(())
     }
 

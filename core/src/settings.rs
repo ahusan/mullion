@@ -10,6 +10,7 @@ pub struct Settings {
     pub capture: capture::Settings,
     pub sys_monitor: sys_monitor::Settings,
     pub wsl_monitor: wsl_monitor::Settings,
+    pub hotkeys: crate::hotkey_bindings::HotkeyBindings,
     /// Stat keys (see `main.rs`'s `TRAY_READOUTS`) shown in the tray icon's
     /// hover tooltip, in the order the user enabled them.
     pub tray_readouts: Vec<String>,
@@ -30,6 +31,7 @@ impl Default for Settings {
             capture: capture::Settings::default(),
             sys_monitor: sys_monitor::Settings::default(),
             wsl_monitor: wsl_monitor::Settings::default(),
+            hotkeys: crate::hotkey_bindings::HotkeyBindings::default(),
             tray_readouts: vec!["cpu".to_string(), "ram".to_string()],
             hidden_volume_apps: Vec::new(),
         }

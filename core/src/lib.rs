@@ -1,4 +1,5 @@
 pub mod autostart;
+pub mod hotkey_bindings;
 pub mod panel_position;
 pub mod module_trait;
 pub mod registry;
@@ -14,14 +15,27 @@ use registry::ModuleRegistry;
 /// once, which is also what lets each module keep its own `Settings` type
 /// instead of pushing its fields into core's global struct.
 pub fn build_registry(settings: &settings::Settings) -> ModuleRegistry {
+    // Every id here is in `HotkeyBindings::ACTIONS`, and
+    // `every_declared_action_has_a_parseable_default` proves each of those
+    // parses - so these unwraps cannot fire.
+    let key = |action: &str| settings.hotkeys.get(action).unwrap();
+
     let mut registry = ModuleRegistry::new();
     let modules: Vec<Box<dyn Module>> = vec![
         Box::new(clipboard::Clipboard::new(settings.clipboard.clone())),
         Box::new(volume_mixer::VolumeMixer::default()),
         Box::new(sys_monitor::SysMonitor::new(settings.sys_monitor.clone())),
-        Box::new(window_snap::WindowSnap::default()),
-        Box::new(switcher::Switcher::default()),
-        Box::new(capture::Capture::new(settings.capture.clone())),
+        Box::new(window_snap::WindowSnap::new([
+            (key("window_snap.left"), window_snap::SnapZone::Left),
+            (key("window_snap.right"), window_snap::SnapZone::Right),
+            (key("window_snap.up"), window_snap::SnapZone::Top),
+            (key("window_snap.down"), window_snap::SnapZone::Bottom),
+        ])),
+        Box::new(switcher::Switcher::new(key("switcher.next"))),
+        Box::new(capture::Capture::new(
+            settings.capture.clone(),
+            key("capture.screen"),
+        )),
         Box::new(wsl_monitor::WslMonitor::new(settings.wsl_monitor.clone())),
         Box::new(display_control::DisplayControl::default()),
     ];

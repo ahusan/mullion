@@ -4,17 +4,31 @@ mod mru;
 #[cfg(windows)]
 mod win32;
 
+use mullion_hotkeys::Binding;
 use mullion_module_api::{Module, ModuleError};
 
 #[cfg(windows)]
 use mullion_hotkeys::HotkeyManager;
 
-#[derive(Default)]
 pub struct Switcher {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    binding: Binding,
     #[cfg(windows)]
     handle: Option<win32::SwitcherHandle>,
     #[cfg(not(windows))]
     running: bool,
+}
+
+impl Switcher {
+    pub fn new(binding: Binding) -> Self {
+        Self {
+            binding,
+            #[cfg(windows)]
+            handle: None,
+            #[cfg(not(windows))]
+            running: false,
+        }
+    }
 }
 
 impl Module for Switcher {
@@ -32,7 +46,7 @@ impl Module for Switcher {
             return Ok(());
         }
         let manager = HotkeyManager::shared()?;
-        self.handle = Some(win32::spawn(&manager)?);
+        self.handle = Some(win32::spawn(&manager, self.binding)?);
         Ok(())
     }
 

@@ -1,38 +1,27 @@
 use crate::zones::{Rect, SnapZone};
-use mullion_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
+use mullion_hotkeys::{Binding, HotkeyHandle, HotkeyManager};
 use mullion_module_api::ModuleError;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_LEFT, VK_RIGHT, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, IsZoomed, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_RESTORE,
 };
 
-/// Ctrl+Win+Alt+Arrow. Plain Alt+Arrow or Win+Arrow are common defaults for
-/// other apps (e.g. keyboard/RGB software binding lighting profiles), so this
-/// module uses a three-modifier combo to meaningfully cut collision risk -
-/// it doesn't try to replace the OS's own Win+Arrow snap either way.
-fn bindings() -> [(u32, SnapZone); 4] {
-    [
-        (VK_LEFT.0 as u32, SnapZone::Left),
-        (VK_RIGHT.0 as u32, SnapZone::Right),
-        (VK_UP.0 as u32, SnapZone::Top),
-        (VK_DOWN.0 as u32, SnapZone::Bottom),
-    ]
-}
-
 /// Registers all four snap hotkeys. A single combo already taken by another
 /// app is logged and skipped rather than failing the whole module - only
 /// erroring out if every registration failed.
-pub fn register_all(manager: &HotkeyManager) -> Result<Vec<HotkeyHandle>, ModuleError> {
+pub fn register_all(
+    manager: &HotkeyManager,
+    bindings: [(Binding, SnapZone); 4],
+) -> Result<Vec<HotkeyHandle>, ModuleError> {
     let mut handles = Vec::new();
     let mut failures = Vec::new();
 
-    for (vkey, zone) in bindings() {
-        match manager.register(Modifiers::ctrl_alt_win(), vkey, move || {
+    for (binding, zone) in bindings {
+        match manager.register(binding.modifiers, binding.vkey, move || {
             snap_foreground_window(zone)
         }) {
             Ok(handle) => handles.push(handle),

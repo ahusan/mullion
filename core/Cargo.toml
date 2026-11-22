@@ -21,6 +21,7 @@ winresource = "0.1.31"
 
 [dependencies]
 mullion-module-api = { path = "../module-api" }
+mullion-hotkeys = { path = "../hotkeys" }
 volume_mixer = { path = "../modules/volume_mixer" }
 sys_monitor = { path = "../modules/sys_monitor" }
 window_snap = { path = "../modules/window_snap" }

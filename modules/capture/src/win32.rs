@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
-use mullion_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
+use mullion_hotkeys::{Binding, HotkeyHandle, HotkeyManager};
 use mullion_module_api::ModuleError;
 
 use windows::core::Interface;
@@ -59,12 +59,16 @@ impl CaptureHandle {
 /// action" approach, since (like COM) WinRT activation is apartment/thread-
 /// sensitive and a brand-new thread starts with no inherited state to
 /// conflict with.
-pub fn spawn(hotkeys: &HotkeyManager, output_dir: PathBuf) -> Result<CaptureHandle, ModuleError> {
+pub fn spawn(
+    hotkeys: &HotkeyManager,
+    output_dir: PathBuf,
+    binding: Binding,
+) -> Result<CaptureHandle, ModuleError> {
     let last_path = Arc::new(Mutex::new(None));
     let hotkey = {
         let output_dir = output_dir.clone();
         let last_path = last_path.clone();
-        hotkeys.register(Modifiers::ctrl_alt_win(), b'C' as u32, move || {
+        hotkeys.register(binding.modifiers, binding.vkey, move || {
             spawn_capture(output_dir.clone(), last_path.clone());
         })?
     };

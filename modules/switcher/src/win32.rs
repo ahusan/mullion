@@ -3,7 +3,7 @@ use crate::mru::MruList;
 use std::cell::RefCell;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use mullion_hotkeys::{HotkeyHandle, HotkeyManager, Modifiers};
+use mullion_hotkeys::{Binding, HotkeyHandle, HotkeyManager};
 use mullion_module_api::ModuleError;
 
 use windows::core::PCWSTR;
@@ -16,7 +16,6 @@ use windows::Win32::Graphics::Gdi::{GetStockObject, DKGRAY_BRUSH, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
 #[cfg(debug_assertions)]
 use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -100,7 +99,7 @@ impl SwitcherHandle {
     }
 }
 
-pub fn spawn(hotkeys: &HotkeyManager) -> Result<SwitcherHandle, ModuleError> {
+pub fn spawn(hotkeys: &HotkeyManager, binding: Binding) -> Result<SwitcherHandle, ModuleError> {
     let (switch_tx, switch_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, String>>();
     let join = std::thread::spawn(move || unsafe { run(switch_rx, ready_tx) });
@@ -115,7 +114,7 @@ pub fn spawn(hotkeys: &HotkeyManager) -> Result<SwitcherHandle, ModuleError> {
         }
     };
 
-    let hotkey = hotkeys.register(Modifiers::ctrl_alt_win(), VK_TAB.0 as u32, move || {
+    let hotkey = hotkeys.register(binding.modifiers, binding.vkey, move || {
         let _ = switch_tx.send(());
         unsafe {
             let _ = PostThreadMessageW(
