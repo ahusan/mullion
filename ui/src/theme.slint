@@ -19,9 +19,13 @@ export global Theme {
     out property <color> button: #ffffff0d;
     out property <color> track: #ffffff1f;
     out property <color> bar-track: #ffffff1a;
-    // Per-thread load behind the CPU line: neutral, so it reads apart from
-    // whichever accent the user picks.
-    out property <color> thread-bar: #ffffff26;
+    // Per-thread load behind the CPU line: the accent's complement (hue
+    // turned 180 degrees), so it reads apart from whichever accent is picked.
+    out property <color> thread-bar: hsv(
+        Math.mod(accent.to-hsv().hue + 180, 360),
+        accent.to-hsv().saturation,
+        accent.to-hsv().value,
+        0.45);
     out property <color> tab-track: #00000038;
 
     out property <color> ink: #f2f2f5;
