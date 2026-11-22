@@ -154,13 +154,13 @@ export component MainWindow inherits Window {
     always-on-top: true;
     preferred-width: 460px;
     preferred-height: 620px;
-    // Transparent so the rounded-rect panel below shows real desktop
-    // through its corners instead of square black ones - unverified
-    // against this machine's actual femtovg-on-Windows render path until
-    // someone looks at it running; if it renders as a plain black square
-    // instead, the fallback is reverting this to `#161616` and dropping
-    // the border-radius below.
+    // Transparent so DWM's acrylic backdrop (core/src/glass.rs) shows
+    // through; the panel rectangle below supplies the tint.
     background: transparent;
+
+    // Set by core: true when the DWM backdrop is on and Windows'
+    // transparency effects are enabled.
+    in property <bool> glass;
 
     in property <bool> show_sys_monitor;
     in property <bool> show_volume_mixer;
@@ -214,8 +214,8 @@ export component MainWindow inherits Window {
     callback quit();
 
     Rectangle {
-        background: #161616;
-        border-radius: 12px;
+        background: glass ? #1e1e248c : #1c1c22;
+        border-radius: glass ? 0px : 12px;
         clip: true;
 
     VerticalBox {

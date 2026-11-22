@@ -439,6 +439,16 @@ fn position_and_show(
     // again within a tick and the panel would just blink. This is the same
     // thing tray-icon does before showing its own menu.
     if let Some(hwnd) = panel_hwnd(window) {
+        // The HWND only exists once the window has been shown, so the
+        // backdrop goes on here, once. Transparency is re-read every open
+        // so flipping it in Windows takes effect without a restart.
+        thread_local!(static GLASS_APPLIED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) });
+        let applied = GLASS_APPLIED.with(|cell| {
+            let ok = cell.get().unwrap_or_else(|| mullion_core::glass::apply(hwnd));
+            cell.set(Some(ok));
+            ok
+        });
+        window.set_glass(applied && mullion_core::glass::transparency_enabled());
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
         }

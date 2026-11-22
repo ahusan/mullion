@@ -1,4 +1,5 @@
 pub mod autostart;
+pub mod glass;
 pub mod hotkey_bindings;
 pub mod panel_position;
 pub mod module_trait;
