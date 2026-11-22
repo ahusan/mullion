@@ -28,13 +28,14 @@ struct DashboardModels {
 
 /// The panel's tabs in display order: (index in main_window.slint's
 /// `effective-tab`, module, icon, label). A tab shows while its module runs.
-const PANEL_TABS: &[(i32, &str, &str, &str)] = &[
-    (0, "sys_monitor", "chart", "System"),
-    (1, "volume_mixer", "vol", "Volume"),
-    (2, "clipboard", "clip", "Clipboard"),
-    (3, "capture", "cam", "Capture"),
-    (4, "wsl_monitor", "term", "WSL"),
-    (5, "display_control", "sun", "Display"),
+/// (tab id, modules that show it, icon, label). WSL has no tab of its
+/// own: its distros sit at the foot of System.
+const PANEL_TABS: &[(i32, &[&str], &str, &str)] = &[
+    (0, &["sys_monitor", "wsl_monitor"], "chart", "System"),
+    (1, &["volume_mixer"], "vol", "Volume"),
+    (2, &["clipboard"], "clip", "Clipboard"),
+    (3, &["capture"], "cam", "Capture"),
+    (5, &["display_control"], "sun", "Display"),
 ];
 
 /// Modules with a dashboard tile. window_snap and switcher are hotkey-only -
@@ -546,6 +547,26 @@ fn frost(window: &slint::Window) -> bool {
         && mullion_core::glass::transparency_enabled()
 }
 
+/// `frost` for a frameless window: winit puts the caption buttons back on
+/// every show, and DWM would draw them over the extended frame.
+fn frost_frameless(window: &slint::Window) -> bool {
+    if let Some(hwnd) = window_hwnd(window) {
+        mullion_core::glass::strip_caption_buttons(hwnd);
+    }
+    frost(window)
+}
+
+/// Starts a native window move, as if the press landed on a title bar.
+fn drag_by_caption(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN};
+    unsafe {
+        let _ = ReleaseCapture();
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+    }
+}
+
 /// Settings' accent swatches: (id, label, rgb, selected), Windows first.
 /// `windows_rgb` is the live Windows accent, so that swatch shows it.
 fn accent_rows(selected: &str, windows_rgb: u32) -> Vec<(&'static str, &'static str, u32, bool)> {
@@ -675,7 +696,7 @@ fn open_settings_window(
         refresh_settings_rows(existing, &registry.borrow(), &settings.borrow());
         push_accent(existing.global::<Theme>(), &settings.borrow());
         let _ = existing.show();
-        existing.set_glass(frost(existing.window()));
+        existing.set_glass(frost_frameless(existing.window()));
         return;
     }
 
@@ -774,8 +795,25 @@ fn open_settings_window(
         slint::quit_event_loop().ok();
     });
 
+    {
+        let weak = settings_window.as_weak();
+        settings_window.on_drag_window(move || {
+            if let Some(hwnd) = weak.upgrade().and_then(|w| window_hwnd(w.window())) {
+                drag_by_caption(hwnd);
+            }
+        });
+    }
+    {
+        let weak = settings_window.as_weak();
+        settings_window.on_close_window(move || {
+            if let Some(w) = weak.upgrade() {
+                let _ = w.hide();
+            }
+        });
+    }
+
     let _ = settings_window.show();
-    settings_window.set_glass(frost(settings_window.window()));
+    settings_window.set_glass(frost_frameless(settings_window.window()));
     *slot_ref = Some(settings_window);
 }
 
@@ -1044,7 +1082,7 @@ fn refresh_dashboard(
     window.set_show_display_control(registry.is_running("display_control"));
     let tabs: Vec<TabItem> = PANEL_TABS
         .iter()
-        .filter(|(_, module, _, _)| registry.is_running(module))
+        .filter(|(_, modules, _, _)| modules.iter().any(|m| registry.is_running(m)))
         .map(|&(id, _, icon, label)| TabItem { id, icon: icon.into(), label: label.into() })
         .collect();
     // Replaced whole, and only when the set changes: appending in place

@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Card, SectionLabel, Toggle, TextButton } from "widgets.slint";
+import { Icon } from "icons.slint";
 
 export struct ModuleRow {
     id: string,
@@ -36,6 +37,8 @@ component Hairline inherits Rectangle {
 
 export component SettingsWindow inherits Window {
     title: "Mullion Settings";
+    // Frameless like the panel; the header below is the title bar.
+    no-frame: true;
     preferred-width: 460px;
     preferred-height: 600px;
     default-font-family: "Segoe UI Variable Text";
@@ -54,211 +57,268 @@ export component SettingsWindow inherits Window {
     callback toggle-tray-readout(string, bool);
     callback toggle-autostart(bool);
     callback quit();
+    callback drag-window();
+    callback close-window();
 
     Rectangle {
         background: glass ? Theme.glass-tint : Theme.solid-bg;
     }
 
-    ScrollView {
-        VerticalLayout {
-            // Pins wrapped text to the visible width (a ScrollView's
-            // content is otherwise unconstrained, see the clipboard window).
-            width: 100%;
-            padding: 14px;
-            spacing: 6px;
-            alignment: start;
-
-            SectionLabel {
-                padding-top: 0px;
-                text: "Modules";
-                detail: "Off uses no resources";
+    VerticalLayout {
+        Rectangle {
+            height: 46px;
+            // Behind the header's contents: dragging anywhere but the close
+            // button moves the window, like a title bar.
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.drag-window();
+                    }
+                }
             }
-            Card {
-                spacing: 0px;
-                padding-y: 2px;
-                for row[i] in modules: VerticalLayout {
-                    if i > 0: Hairline { }
-                    HorizontalLayout {
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        spacing: 12px;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 1px;
-                            horizontal-stretch: 1;
-                            Text {
-                                text: row.display_name;
-                                font-size: 13px;
-                                color: Theme.ink;
-                            }
-                            Text {
-                                text: row.description;
-                                font-size: 11px;
-                                color: Theme.ink-3;
-                                wrap: word-wrap;
-                                // ScrollView lays content out at its minimum
-                                // size; without this a wrapped line overlaps
-                                // the next row.
-                                min-height: self.preferred-height;
-                            }
-                            if row.enabled && !row.running: Text {
-                                text: "Failed to start - check permissions or a conflicting hotkey.";
-                                font-size: 11px;
-                                color: Theme.danger;
-                                wrap: word-wrap;
-                                min-height: self.preferred-height;
-                            }
-                        }
-                        Toggle {
-                            y: (parent.height - self.height) / 2;
-                            checked: row.enabled;
-                            toggled(on) => {
-                                toggle-module(row.id, on);
-                            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                padding-top: 10px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        name: "mark";
+                        tint: Theme.accent;
+                    }
+                }
+                Text {
+                    text: "Settings";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: close-touch.has-hover ? Theme.button : transparent;
+                    accessible-role: button;
+                    accessible-label: "Close";
+                    Icon {
+                        name: "close";
+                        width: 14px;
+                        height: 14px;
+                        tint: Theme.ink-2;
+                    }
+                    close-touch := TouchArea {
+                        clicked => {
+                            root.close-window();
                         }
                     }
                 }
             }
+        }
 
-            SectionLabel {
-                text: "Appearance";
-                detail: "Accent colour";
-            }
-            Card {
-                padding-y: 12px;
-                HorizontalLayout {
-                    spacing: 4px;
-                    for accent in accents: Rectangle {
-                        horizontal-stretch: 1;
-                        accessible-role: button;
-                        accessible-label: accent.label;
-                        VerticalLayout {
-                            spacing: 6px;
-                            Rectangle {
-                                height: 24px;
-                                Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: 12px;
-                                    border-width: 1px;
-                                    border-color: accent.selected ? Theme.knob : swatch-touch.has-hover ? Theme.ink-faint : transparent;
-                                    Rectangle {
-                                        width: 18px;
-                                        height: 18px;
-                                        border-radius: 9px;
-                                        background: accent.colour;
-                                    }
+        ScrollView {
+            VerticalLayout {
+                // Pins wrapped text to the visible width (a ScrollView's
+                // content is otherwise unconstrained, see the clipboard window).
+                width: 100%;
+                padding: 14px;
+                spacing: 6px;
+                alignment: start;
+
+                SectionLabel {
+                    padding-top: 0px;
+                    text: "Modules";
+                    detail: "Off uses no resources";
+                }
+                Card {
+                    spacing: 0px;
+                    padding-y: 2px;
+                    for row[i] in modules: VerticalLayout {
+                        if i > 0: Hairline { }
+                        HorizontalLayout {
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 1px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: row.display_name;
+                                    font-size: 13px;
+                                    color: Theme.ink;
+                                }
+                                Text {
+                                    text: row.description;
+                                    font-size: 11px;
+                                    color: Theme.ink-3;
+                                    wrap: word-wrap;
+                                    // ScrollView lays content out at its minimum
+                                    // size; without this a wrapped line overlaps
+                                    // the next row.
+                                    min-height: self.preferred-height;
+                                }
+                                if row.enabled && !row.running: Text {
+                                    text: "Failed to start - check permissions or a conflicting hotkey.";
+                                    font-size: 11px;
+                                    color: Theme.danger;
+                                    wrap: word-wrap;
+                                    min-height: self.preferred-height;
                                 }
                             }
-                            Text {
-                                text: accent.label;
-                                font-size: 10.5px;
-                                color: accent.selected ? Theme.ink : Theme.ink-3;
-                                horizontal-alignment: center;
-                            }
-                        }
-                        swatch-touch := TouchArea {
-                            clicked => {
-                                pick-accent(accent.id);
+                            Toggle {
+                                y: (parent.height - self.height) / 2;
+                                checked: row.enabled;
+                                toggled(on) => {
+                                    toggle-module(row.id, on);
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            SectionLabel {
-                text: "Tray tooltip";
-                detail: "Needs System Monitor";
-            }
-            Card {
-                spacing: 0px;
-                padding-y: 2px;
-                for readout[i] in tray_readouts: VerticalLayout {
-                    if i > 0: Hairline { }
+                SectionLabel {
+                    text: "Appearance";
+                    detail: "Accent colour";
+                }
+                Card {
+                    padding-y: 12px;
                     HorizontalLayout {
-                        padding-top: 7px;
-                        padding-bottom: 7px;
+                        spacing: 4px;
+                        for accent in accents: Rectangle {
+                            horizontal-stretch: 1;
+                            accessible-role: button;
+                            accessible-label: accent.label;
+                            VerticalLayout {
+                                spacing: 6px;
+                                Rectangle {
+                                    height: 24px;
+                                    Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        border-width: 1px;
+                                        border-color: accent.selected ? Theme.knob : swatch-touch.has-hover ? Theme.ink-faint : transparent;
+                                        Rectangle {
+                                            width: 18px;
+                                            height: 18px;
+                                            border-radius: 9px;
+                                            background: accent.colour;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: accent.label;
+                                    font-size: 10.5px;
+                                    color: accent.selected ? Theme.ink : Theme.ink-3;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                            swatch-touch := TouchArea {
+                                clicked => {
+                                    pick-accent(accent.id);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SectionLabel {
+                    text: "Tray tooltip";
+                    detail: "Needs System Monitor";
+                }
+                Card {
+                    spacing: 0px;
+                    padding-y: 2px;
+                    for readout[i] in tray_readouts: VerticalLayout {
+                        if i > 0: Hairline { }
+                        HorizontalLayout {
+                            padding-top: 7px;
+                            padding-bottom: 7px;
+                            Text {
+                                text: readout.label;
+                                font-size: 12.5px;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Toggle {
+                                checked: readout.enabled;
+                                toggled(on) => {
+                                    toggle-tray-readout(readout.key, on);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SectionLabel {
+                    text: "Startup";
+                }
+                Card {
+                    HorizontalLayout {
                         Text {
-                            text: readout.label;
+                            text: "Start Mullion when I sign in";
                             font-size: 12.5px;
                             color: Theme.ink;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
                         Toggle {
-                            checked: readout.enabled;
+                            checked: autostart_enabled;
                             toggled(on) => {
-                                toggle-tray-readout(readout.key, on);
+                                toggle-autostart(on);
                             }
                         }
                     }
-                }
-            }
-
-            SectionLabel {
-                text: "Startup";
-            }
-            Card {
-                HorizontalLayout {
-                    Text {
-                        text: "Start Mullion when I sign in";
-                        font-size: 12.5px;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
+                    if autostart_error != "": Text {
+                        text: autostart_error;
+                        font-size: 11px;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                        min-height: self.preferred-height;
                     }
-                    Toggle {
-                        checked: autostart_enabled;
-                        toggled(on) => {
-                            toggle-autostart(on);
+                }
+
+                SectionLabel {
+                    text: "Hotkeys";
+                }
+                Card {
+                    for row in hotkeys: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: row.description;
+                            font-size: 12.5px;
+                            color: Theme.ink;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: row.binding;
+                            font-size: 12px;
+                            font-family: "Consolas";
+                            color: Theme.ink-2;
                         }
                     }
-                }
-                if autostart_error != "": Text {
-                    text: autostart_error;
-                    font-size: 11px;
-                    color: Theme.danger;
-                    wrap: word-wrap;
-                    min-height: self.preferred-height;
-                }
-            }
-
-            SectionLabel {
-                text: "Hotkeys";
-            }
-            Card {
-                for row in hotkeys: HorizontalLayout {
-                    spacing: 8px;
                     Text {
-                        text: row.description;
-                        font-size: 12.5px;
-                        color: Theme.ink;
-                        horizontal-stretch: 1;
-                    }
-                    Text {
-                        text: row.binding;
-                        font-size: 12px;
-                        font-family: "Consolas";
-                        color: Theme.ink-2;
+                        text: "To change one, quit Mullion, edit config.toml, then start it again - Mullion saves over edits made while it runs.";
+                        font-size: 11px;
+                        color: Theme.ink-3;
+                        wrap: word-wrap;
+                        min-height: self.preferred-height;
                     }
                 }
-                Text {
-                    text: "To change one, quit Mullion, edit config.toml, then start it again - Mullion saves over edits made while it runs.";
-                    font-size: 11px;
-                    color: Theme.ink-3;
-                    wrap: word-wrap;
-                    min-height: self.preferred-height;
-                }
-            }
 
-            Rectangle {
-                height: 6px;
-            }
-            TextButton {
-                text: "Quit Mullion";
-                danger: true;
-                clicked => {
-                    quit();
+                Rectangle {
+                    height: 6px;
+                }
+                TextButton {
+                    text: "Quit Mullion";
+                    danger: true;
+                    clicked => {
+                        quit();
+                    }
                 }
             }
         }

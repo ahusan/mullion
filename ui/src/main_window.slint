@@ -151,20 +151,18 @@ export component MainWindow inherits Window {
     // first enabled tab whenever `current-tab` points at one that isn't
     // enabled (the default 0 before anything is known, or a tab whose
     // module was turned off from Settings while the panel was open).
-    // 0 System, 1 Volume, 2 Clipboard, 3 Capture, 4 WSL, 5 Display.
+    // 0 System (with WSL), 1 Volume, 2 Clipboard, 3 Capture, 5 Display.
     property <int> current-tab: 0;
     property <int> effective-tab:
-        (current-tab == 0 && show-sys-monitor) ? 0 :
+        (current-tab == 0 && (show-sys-monitor || show-wsl-monitor)) ? 0 :
         (current-tab == 1 && show-volume-mixer) ? 1 :
         (current-tab == 2 && show-clipboard) ? 2 :
         (current-tab == 3 && show-capture) ? 3 :
-        (current-tab == 4 && show-wsl-monitor) ? 4 :
         (current-tab == 5 && show-display-control) ? 5 :
-        show-sys-monitor ? 0 :
+        (show-sys-monitor || show-wsl-monitor) ? 0 :
         show-volume-mixer ? 1 :
         show-clipboard ? 2 :
         show-capture ? 3 :
-        show-wsl-monitor ? 4 :
         show-display-control ? 5 : -1;
 
     callback set-master-volume(float);
@@ -197,9 +195,12 @@ export component MainWindow inherits Window {
             padding-bottom: 10px;
             spacing: 8px;
 
-            Icon {
-                name: "mark";
-                tint: Theme.accent;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    name: "mark";
+                    tint: Theme.accent;
+                }
             }
             Text {
                 text: "Mullion";
@@ -249,7 +250,7 @@ export component MainWindow inherits Window {
                 spacing: 6px;
                 alignment: start;
 
-                if effective-tab == 0: VerticalLayout {
+                if effective-tab == 0 && show-sys-monitor: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
 
@@ -350,23 +351,6 @@ export component MainWindow inherits Window {
                         }
                         Bar {
                             value: system-stats.disk-percent;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: 4px;
-                        padding-right: 4px;
-                        padding-top: 4px;
-                        Text {
-                            text: system-stats.uptime == "" ? "" : "Up " + system-stats.uptime;
-                            font-size: 11.5px;
-                            color: Theme.ink-3;
-                        }
-                        Text {
-                            text: "Session \u{2193} " + Math.round(system-stats.session-down-gb * 10) / 10 + " GB \u{2191} " + Math.round(system-stats.session-up-gb * 10) / 10 + " GB";
-                            font-size: 11.5px;
-                            color: Theme.ink-3;
-                            horizontal-alignment: right;
                         }
                     }
                 }
@@ -646,9 +630,16 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if effective-tab == 4: VerticalLayout {
+                // WSL lives at the foot of System; it only shows when its
+                // module is on.
+                if effective-tab == 0 && show-wsl-monitor: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
+
+                    SectionLabel {
+                        text: "WSL";
+                        detail: wsl-distros.length == 0 ? "" : wsl-distros.length + " running";
+                    }
 
                     if wsl-distros.length == 0: Text {
                         x: 4px;
@@ -696,6 +687,23 @@ export component MainWindow inherits Window {
                         Bar {
                             value: distro.disk-total-gb > 0 ? distro.disk-used-gb / distro.disk-total-gb : 0;
                         }
+                    }
+                }
+
+                if effective-tab == 0 && show-sys-monitor: HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    padding-top: 4px;
+                    Text {
+                        text: system-stats.uptime == "" ? "" : "Up " + system-stats.uptime;
+                        font-size: 11.5px;
+                        color: Theme.ink-3;
+                    }
+                    Text {
+                        text: "Session \u{2193} " + Math.round(system-stats.session-down-gb * 10) / 10 + " GB \u{2191} " + Math.round(system-stats.session-up-gb * 10) / 10 + " GB";
+                        font-size: 11.5px;
+                        color: Theme.ink-3;
+                        horizontal-alignment: right;
                     }
                 }
 
