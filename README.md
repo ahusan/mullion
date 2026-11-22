@@ -12,12 +12,12 @@ module holds no threads, hooks or handles.
 
 | Module | What it does | Default |
 | --- | --- | --- |
-| Clipboard History | Recent clips and snippets | on |
+| Clipboard History | Recent clips (snippets planned) | on |
 | Per-App Volume Mixer | Master volume plus a slider and mute per app | on |
 | System Monitor | CPU, RAM, GPU, network and disk, with sparklines | on |
-| Window Snapping | Snap windows to zones by hotkey | on |
+| Window Snapping | Snap windows to half-screen zones by hotkey | on |
 | App Switcher | Alt-tab replacement with live previews | on |
-| Screen Capture | Region and window capture | on |
+| Screen Capture | Full-screen capture (region and window planned) | on |
 | WSL Monitor | Per-distro CPU/RAM/disk, which Task Manager can't show | off |
 | Display Control | Monitor brightness and contrast over DDC/CI | off |
 
@@ -50,6 +50,17 @@ commit each installer came from and the checksum it produced.
 
 Settings live in `%APPDATA%\Mullion\config.toml` and survive uninstalling. An
 existing `vorssaint-win` config is picked up automatically on first run.
+
+Hotkeys are listed in Settings and rebound by editing `config.toml` — for
+example:
+
+```toml
+[hotkeys]
+"capture.screen" = "Ctrl+Shift+4"
+```
+
+If something goes wrong, `%APPDATA%\Mullion\mullion.log` records it. The app
+has no console, so that file is the only place errors surface.
 
 ## Building
 
