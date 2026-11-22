@@ -179,6 +179,7 @@
   .pair h3 { font-size: clamp(1.5rem, 2.6vw, 2rem); letter-spacing: -.02em; line-height: 1.15; max-width: 20ch; }
   .pair p { color: var(--ink-soft); margin-top: 16px; max-width: 52ch; }
   .pair p + p { margin-top: 12px; }
+  .pair .demo { display: block; margin-top: 28px; width: 100%; max-width: 287px; height: auto; border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / .35); }
 
   /* ---- privacy & lightness ----------------------------------------- */
   .promise { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(40px, 6vw, 88px); align-items: start; margin-top: 48px; }
@@ -381,6 +382,24 @@
       </div>
 
       <div class="pair">
+        <div>
+          <h3>Copy it once, paste it whenever.</h3>
+          <p>The last 200 things you copied, text and images, kept across restarts. Type to search, click to put one back on the clipboard.</p>
+          <p>Every snip you take with Win+Shift+S lands in Screenshots, so the one you pasted an hour ago is one click away.</p>
+          <video class="demo" src="img/clipboard-demo.mp4" poster="img/panel-clipboard.png" width="287" height="387" autoplay muted loop playsinline aria-label="Copying text, searching the clipboard history, and a new snip landing in the Screenshots grid"></video>
+          <script>if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const v = document.querySelector('video.demo'); v.removeAttribute('autoplay'); v.pause(); v.controls = true; }</script>
+        </div>
+        <figure class="window" aria-label="Clipboard history and screenshots">
+          <div class="glazing cols-2">
+            <div class="label">Clipboard history<span>Search everything you copied</span></div>
+            <div class="label">Screenshots<span>Recent snips, one click to copy</span></div>
+            <div class="shot"><img src="img/panel-clipboard.png" width="440" height="640" alt="Mullion's clipboard tab with a search box and recent text and image copies" onerror="this.remove()"></div>
+            <div class="shot"><img src="img/panel-screenshots.png" width="440" height="640" alt="Mullion's screenshots tab with Snip area and Full screen buttons above a grid of recent snips" onerror="this.remove()"></div>
+          </div>
+        </figure>
+      </div>
+
+      <div class="pair">
         <figure class="window" aria-label="App switcher and display control">
           <div class="glazing cols-2">
             <div class="label">App switcher<span>Live window previews</span></div>
@@ -415,6 +434,10 @@
             <div>
               <dt>Off really means off</dt>
               <dd>A disabled module starts no threads and installs no hooks. It isn't hidden; it isn't running.</dd>
+            </div>
+            <div>
+              <dt>Your copies stay yours</dt>
+              <dd>Clipboard history is saved in <span class="path">%LOCALAPPDATA%\mullion\clipboard</span>. Copies a password manager marks private are never recorded, and Clear deletes every saved one.</dd>
             </div>
             <div>
               <dt>Settings in a plain file</dt>

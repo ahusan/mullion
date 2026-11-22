@@ -25,6 +25,8 @@ module holds no threads, hooks or handles.
 distro on a timer, and DDC/CI support varies enough across monitors, docks and
 KVMs that it shouldn't be assumed to work.
 
+<p align="center"><img src="site/img/clipboard-demo.gif" width="440" alt="Copying text, searching the clipboard history, and a new snip landing in the Screenshots grid, one click from the clipboard"></p>
+
 ## Installing
 
 Download `Mullion-Setup-<version>.exe` from the
