@@ -159,6 +159,24 @@ impl ClipboardHistory {
     }
 }
 
+/// The registered formats apps add to say "keep this copy out of history".
+/// Password managers set them; Windows' own clipboard history honours them.
+pub const PRIVACY_FORMATS: [&str; 3] = [
+    "ExcludeClipboardContentFromMonitorProcessing",
+    "Clipboard Viewer Ignore",
+    "CanIncludeInClipboardHistory",
+];
+
+/// True when a copy must not be recorded at all. `formats` holds the
+/// privacy formats present on the clipboard, with the DWORD value for
+/// `CanIncludeInClipboardHistory` (0 means "don't").
+pub fn is_private(formats: &[(&str, Option<u32>)]) -> bool {
+    formats.iter().any(|&(name, value)| match name {
+        "CanIncludeInClipboardHistory" => value == Some(0),
+        _ => PRIVACY_FORMATS.contains(&name),
+    })
+}
+
 /// A single-line, length-capped preview of a clipboard entry - collapses
 /// every run of whitespace (including embedded newlines) into a single
 /// space, so a many-line paste can't blow out a fixed-height list row.
@@ -295,6 +313,16 @@ mod tests {
         assert!(history.push(text(1, "")).is_empty());
         assert!(history.entries().is_empty());
         assert_eq!(history.generation(), g);
+    }
+
+    #[test]
+    fn private_formats_mean_record_nothing() {
+        assert!(is_private(&[("ExcludeClipboardContentFromMonitorProcessing", None)]));
+        assert!(is_private(&[("Clipboard Viewer Ignore", None)]));
+        assert!(is_private(&[("PNG", None), ("CanIncludeInClipboardHistory", Some(0))]));
+        assert!(!is_private(&[("CanIncludeInClipboardHistory", Some(1))]));
+        assert!(!is_private(&[("PNG", None)]));
+        assert!(!is_private(&[]));
     }
 
     #[test]
