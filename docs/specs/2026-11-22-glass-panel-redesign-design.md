@@ -1,6 +1,6 @@
 # Glass panel redesign
 
-Status: approved direction (mockup 2026-11-22), awaiting doc approval.
+Status: approved 2026-11-22. The owner's condition: match the mockup exactly, including its small touches (see "Fidelity").
 
 ## Why
 
@@ -35,9 +35,8 @@ there.
 
 ## Non-goals
 
-- No new data sources beyond uptime. No per-app output device picker, no
-  volume boost above 100%, no CPU clock speed (all in Vorssaint or the
-  mockup, none backed by code we have).
+- No per-app output device picker and no volume boost above 100%
+  (Vorssaint has both; the mockup doesn't).
 - No light theme. The panel is dark glass only.
 - No animation work beyond what Slint widgets already do.
 
@@ -171,17 +170,26 @@ the name's first letter. The colour derivation is pure, so it can be tested.
 Grid as mocked, from data that exists today (`SystemStats`, history
 sparklines, session totals):
 
-- CPU and GPU tiles: big %, sparkline; GPU shows temperature when known (`temp_c > 0`).
+- CPU and GPU tiles: big %, sparkline. The CPU header shows the current
+  clock, `\Processor Information(_Total)\Processor Frequency` ×
+  `% Processor Performance` / 100, formatted `4.6 GHz`. The GPU header shows
+  the temperature when it is known (`temp_c > 0`).
 - Memory: used / total GB, %, bar, pressure chip from the existing
   three-level `MemoryPressure` (Normal / Caution / Critical).
-- Network: ↓ and ↑ rates, two-line sparkline.
+- Network: ↓ and ↑ rates, two-line sparkline (down in the accent colour, up
+  in dim white). The header shows the kind of the busiest physical adapter,
+  `Wi-Fi` or `Ethernet`, read from `GetAdaptersAddresses` `IfType` (71 or 6)
+  at startup.
 - Disk: used / total, bar, read/write rates.
 - Footer: uptime (`GetTickCount64`, formatted `3 d 7 h`, a pure and tested
   formatter) and session download/upload totals.
 
 ### 6. Display tab
 
-One card per monitor: name and connection line, thick brightness and
+One card per monitor: name, then a connection line such as `DisplayPort ·
+DDC/CI` (the output technology comes from `QueryDisplayConfig`'s
+`DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY`; the line is just "DDC/CI" if that
+lookup fails), thick brightness and
 contrast sliders with icons and %, presets 25/50/70/100 (a preset calls the
 existing `set-display-brightness`). Monitors without DDC/CI get a dimmed card
 saying so. Brightness/contrast stay one-way bound (Slint can't two-way bind
@@ -200,6 +208,39 @@ The panel keeps today's fixed size (about 460×620). A tab's content scrolls
 inside it, as it does now; long app lists and many monitors scroll, and the
 window never grows (my call).
 
+## Fidelity
+
+The owner approved the mockup itself, so these are requirements, not
+polish:
+
+- **Header:** the Mullion window mark drawn in the accent colour, the title,
+  and a gear at the right.
+- **Tab strip:** a recessed dark track. The active tab is a raised pill with a
+  1px top highlight, and its icon is in the accent colour. Inactive icons are
+  dim.
+- **Thick sliders:** an accent fill with the icon inside it. Used for master
+  volume, brightness and contrast.
+- **App rows:**
+  - A rounded app icon.
+  - The name, with the % or "muted" right-aligned in a dim colour.
+  - A thin slider with a white knob.
+  - A square mute button that turns red-tinted when muted, with the slider
+    fill dimmed.
+- **Section labels:** small caps, with dim inline detail ("APPS · 5 playing").
+- **Sparklines:** an accent line with a soft accent fill under it.
+- **Memory pressure chip:** a pill, green, amber or red.
+- **Footer:** uptime and session totals in dim text.
+- **Display cards:**
+  - A monitor icon, with the connection on a subtitle line.
+  - Preset chips; the preset matching the current value is highlighted in the
+    accent colour.
+  - A dimmed card for screens without DDC/CI.
+- **Surfaces:** cards are a faint white tint on the glass, with a hairline
+  border and 12px radius; the panel has a 16px radius.
+
+The last step of the plan compares release screenshots of each tab side by
+side with the mockup, item by item down this list.
+
 ## Left to the builder
 
 Exact spacing, font sizes and icon paths (match the mockup by eye); how the
@@ -208,7 +249,8 @@ fallback app tiles; the plumbing that reads the endpoint name.
 
 ## Testing
 
-- Pure and host-tested: accent setting parse and fallback; `"windows"`
+- Pure and host-tested: CPU clock and adapter-kind formatting;
+  output-technology to label mapping; accent setting parse and fallback; `"windows"`
   resolution's fallback path; uptime formatter; fallback app-tile colour
   being stable for a name; the existing grouping tests.
 - Windows-target tests (run natively via interop): icon extraction returns a
