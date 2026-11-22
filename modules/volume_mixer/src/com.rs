@@ -19,12 +19,22 @@ use windows::Win32::System::Threading::{
 /// The default render endpoint plus the two interfaces we drive it through,
 /// activated once and kept alive for the life of the poller thread rather
 /// than re-activated per call. Rebuilt when the user switches default
-/// output device - see `Device::is_stale`.
+/// output device - see `Device::is_default` and `Device::is_stale`.
 pub struct Device {
+    enumerator: IMMDeviceEnumerator,
     device: IMMDevice,
+    id: Option<String>,
     endpoint: IAudioEndpointVolume,
     manager: IAudioSessionManager2,
     name: String,
+}
+
+/// The endpoint's stable id string, e.g. "{0.0.0.00000000}.{guid}".
+unsafe fn endpoint_id(device: &IMMDevice) -> Option<String> {
+    let raw = device.GetId().ok()?;
+    let id = raw.to_string().ok();
+    windows::Win32::System::Com::CoTaskMemFree(Some(raw.0 as *const _));
+    id
 }
 
 /// "Speakers (Realtek(R) Audio)": the name Windows shows for the device.
@@ -49,12 +59,25 @@ impl Device {
         // A device change reopens the Device, so reading the name once here
         // keeps it current without a property-store read on every poll.
         let name = device_friendly_name(&device).unwrap_or_default();
+        let id = endpoint_id(&device);
         Ok(Self {
+            enumerator,
             device,
+            id,
             endpoint,
             manager,
             name,
         })
+    }
+
+    /// False once the user picks a different default output. The old
+    /// endpoint keeps answering, so `is_stale` alone never notices.
+    pub unsafe fn is_default(&self) -> bool {
+        match self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole) {
+            Ok(current) => self.id.is_some() && endpoint_id(&current) == self.id,
+            // No default output right now; `is_stale` handles the unplug.
+            Err(_) => true,
+        }
     }
 
     /// True once the cached endpoint stops answering - which is what
@@ -201,4 +224,27 @@ fn process_file_name(pid: u32, path: Option<&str>) -> String {
     path.and_then(|p| p.rsplit(['\\', '/']).next())
         .map(str::to_string)
         .unwrap_or_else(|| format!("pid {pid}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+    /// The poller reopens when this turns false, which is what keeps the
+    /// device label and master slider on the output the user switched to.
+    #[test]
+    fn a_freshly_opened_device_is_still_the_default() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let Ok(device) = Device::open() else {
+                // No audio output on this machine: nothing to check.
+                CoUninitialize();
+                return;
+            };
+            assert!(device.is_default());
+            drop(device);
+            CoUninitialize();
+        }
+    }
 }

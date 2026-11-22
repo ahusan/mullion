@@ -165,6 +165,14 @@ fn poll(
     echo: &mut EchoGuard,
     state: &Arc<Mutex<MixerSnapshot>>,
 ) {
+    // Switching the default output leaves the old endpoint working, so
+    // the snapshot below would keep reading (and the master slider keep
+    // driving) the device the user just moved away from.
+    if !unsafe { device.is_default() } {
+        if let Ok(reopened) = unsafe { Device::open() } {
+            *device = reopened;
+        }
+    }
     let fresh = match unsafe { device.snapshot(names) } {
         Ok(fresh) => fresh,
         Err(_) => {
