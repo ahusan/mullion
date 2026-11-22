@@ -1121,6 +1121,10 @@ fn refresh_dashboard(
                     brightness_fraction: m.brightness.map(|r| r.fraction()).unwrap_or(0.0),
                     contrast_available: m.contrast.is_some(),
                     contrast_fraction: m.contrast.map(|r| r.fraction()).unwrap_or(0.0),
+                    connection: m
+                        .connection
+                        .map_or_else(|| "DDC/CI".to_string(), |c| format!("{c} \u{b7} DDC/CI"))
+                        .into(),
                 })
                 .collect();
             // Updates existing rows in place rather than replacing the

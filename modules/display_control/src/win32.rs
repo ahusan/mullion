@@ -82,15 +82,15 @@ fn run(
     command_rx: mpsc::Receiver<Command>,
     ready_tx: mpsc::Sender<Result<(), String>>,
 ) {
-    let physical = match enumerate_physical_monitors() {
-        Ok(physical) => physical,
+    let (physical, connections) = match enumerate_physical_monitors() {
+        Ok(found) => found,
         Err(e) => {
             let _ = ready_tx.send(Err(e.0));
             return;
         }
     };
     let names: Vec<String> = physical.iter().map(describe).collect();
-    *lock_or_recover(&stats) = list(&physical, &names, &[]);
+    *lock_or_recover(&stats) = list(&physical, &names, &connections, &[]);
     let _ = ready_tx.send(Ok(()));
 
     loop {
@@ -98,7 +98,7 @@ fn run(
             Ok(cmd) => cmd,
             Err(RecvTimeoutError::Timeout) => {
                 let previous = lock_or_recover(&stats).clone();
-                *lock_or_recover(&stats) = list(&physical, &names, &previous);
+                *lock_or_recover(&stats) = list(&physical, &names, &connections, &previous);
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -185,7 +185,12 @@ fn apply(physical: &[PHYSICAL_MONITOR], id: usize, value: u32, set: VcpSet, name
 /// flickering away and back on every hiccup. `previous` is empty on the
 /// very first call, so a monitor that has never once answered correctly
 /// still reports unavailable.
-fn list(physical: &[PHYSICAL_MONITOR], names: &[String], previous: &[MonitorInfo]) -> Vec<MonitorInfo> {
+fn list(
+    physical: &[PHYSICAL_MONITOR],
+    names: &[String],
+    connections: &[Option<String>],
+    previous: &[MonitorInfo],
+) -> Vec<MonitorInfo> {
     physical
         .iter()
         .enumerate()
@@ -194,6 +199,7 @@ fn list(physical: &[PHYSICAL_MONITOR], names: &[String], previous: &[MonitorInfo
             MonitorInfo {
                 id,
                 name: names[id].clone(),
+                connection: connections[id].clone(),
                 brightness: query_range(monitor.hPhysicalMonitor, GetMonitorBrightness)
                     .or_else(|| prev.and_then(|p| p.brightness)),
                 contrast: query_range(monitor.hPhysicalMonitor, GetMonitorContrast)
@@ -226,20 +232,83 @@ fn query_range(handle: HANDLE, query: VcpQuery) -> Option<Range> {
     Some(Range { min, current, max })
 }
 
+/// Every physical monitor, with each one's connection label alongside (a
+/// monitor shares its HMONITOR's connector).
+type Enumerated = (Vec<PHYSICAL_MONITOR>, Vec<Option<String>>);
+
 #[cfg_attr(not(debug_assertions), allow(unused_variables))]
-fn enumerate_physical_monitors() -> Result<Vec<PHYSICAL_MONITOR>, ModuleError> {
+fn enumerate_physical_monitors() -> Result<Enumerated, ModuleError> {
     let hmonitors = enumerate_hmonitors()?;
     let mut physical = Vec::new();
+    let mut connections = Vec::new();
     for hmonitor in hmonitors {
         match physical_monitors_for(hmonitor) {
-            Ok(mut monitors) => physical.append(&mut monitors),
+            Ok(mut monitors) => {
+                let connection = connection_for(hmonitor);
+                connections.extend(std::iter::repeat_n(connection, monitors.len()));
+                physical.append(&mut monitors);
+            }
             Err(e) => {
                 #[cfg(debug_assertions)]
                 eprintln!("display_control: skipping a display: {e}");
             }
         }
     }
-    Ok(physical)
+    Ok((physical, connections))
+}
+
+/// "HDMI", "DisplayPort"…: matches the monitor's GDI device name
+/// (`\\.\DISPLAY1`) against the active display-config paths' source names
+/// and labels that path's output technology.
+fn connection_for(hmonitor: HMONITOR) -> Option<String> {
+    use windows::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
+        DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    };
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFOEXW};
+
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if !unsafe { GetMonitorInfoW(hmonitor, &mut info.monitorInfo) }.as_bool() {
+        return None;
+    }
+    let device = info.szDevice;
+
+    let (mut path_count, mut mode_count) = (0u32, 0u32);
+    unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count) }
+        .ok()
+        .ok()?;
+    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+    unsafe {
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
+            None,
+        )
+    }
+    .ok()
+    .ok()?;
+    paths.truncate(path_count as usize);
+
+    paths.iter().find_map(|path| {
+        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+        source.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        source.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+        source.header.adapterId = path.sourceInfo.adapterId;
+        source.header.id = path.sourceInfo.id;
+        if unsafe { DisplayConfigGetDeviceInfo(&mut source.header) } != 0 {
+            return None;
+        }
+        (source.viewGdiDeviceName == device).then(|| {
+            crate::model::output_technology_label(path.targetInfo.outputTechnology.0)
+                .map(str::to_string)
+        })?
+    })
 }
 
 unsafe extern "system" fn monitor_enum_proc(

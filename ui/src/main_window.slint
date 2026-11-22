@@ -69,6 +69,40 @@ export struct DisplayRow {
     brightness_fraction: float,
     contrast_available: bool,
     contrast_fraction: float,
+    connection: string,
+}
+
+// "Brightness" over a thick slider with its % beside it (Display tab).
+component LabeledSlider inherits VerticalLayout {
+    in property <string> label;
+    in property <string> icon;
+    in-out property <float> value;
+    callback changed(float);
+    padding-top: 8px;
+    spacing: 5px;
+    Text {
+        text: root.label;
+        font-size: 11px;
+        color: Theme.ink-2;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        ThickSlider {
+            icon: root.icon;
+            value <=> root.value;
+            changed(v) => {
+                root.changed(v);
+            }
+        }
+        Text {
+            width: 36px;
+            text: Math.round(root.value * 100) + "%";
+            font-size: 12px;
+            color: Theme.ink-2;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
 }
 
 component EmptyHint inherits Text {
@@ -457,6 +491,28 @@ export component MainWindow inherits Window {
                                                 overflow: elide;
                                                 horizontal-stretch: 1;
                                             }
+                                            // Always laid out, only shown on
+                                            // hover, so nothing shifts.
+                                            Rectangle {
+                                                width: 18px;
+                                                height: 18px;
+                                                border-radius: 5px;
+                                                visible: row-touch.has-hover;
+                                                background: hide-touch.has-hover ? Theme.button : transparent;
+                                                accessible-role: button;
+                                                accessible-label: "Hide " + session.display-name;
+                                                Icon {
+                                                    name: "hide";
+                                                    tint: hide-touch.has-hover ? Theme.ink : Theme.ink-3;
+                                                    width: 13px;
+                                                    height: 13px;
+                                                }
+                                                hide-touch := TouchArea {
+                                                    clicked => {
+                                                        set-hidden(session.process-name, true);
+                                                    }
+                                                }
+                                            }
                                             Text {
                                                 text: session.muted ? "muted" : Math.round(session.volume * 100) + "%";
                                                 font-size: 11px;
@@ -472,13 +528,6 @@ export component MainWindow inherits Window {
                                                 dimmed: session.muted;
                                                 changed(level) => {
                                                     set-volume(session.pid, level);
-                                                }
-                                            }
-                                            if row-touch.has-hover: IconButton {
-                                                icon: "hide";
-                                                label: "Hide " + session.display-name;
-                                                clicked => {
-                                                    set-hidden(session.process-name, true);
                                                 }
                                             }
                                             IconButton {
@@ -622,76 +671,95 @@ export component MainWindow inherits Window {
                 if effective-tab == 5: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
-                    SectionTitle { text: "DISPLAYS"; }
 
-                    if displays.length == 0: EmptyHint {
-                        text: "No DDC/CI-capable displays found.";
+                    if displays.length == 0: Text {
+                        x: 4px;
+                        text: "No displays found";
+                        font-size: 12px;
+                        color: Theme.ink-3;
                     }
 
-                    for monitor in displays: VerticalLayout {
-                        spacing: 2px;
+                    for monitor in displays: Card {
+                        property <bool> ddc: monitor.brightness-available || monitor.contrast-available;
+                        spacing: 0px;
 
-                        Text {
-                            text: monitor.name;
-                            font-size: 12px;
-                            font-weight: 600;
-                            color: #e0e0e0;
-                        }
-
-                        if monitor.brightness_available: HorizontalBox {
-                            padding: 0px;
-
-                            Text {
-                                text: "Brightness";
-                                font-size: 11px;
-                                color: #b0b0b0;
-                                width: 62px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Icon {
+                                name: "mon";
+                                tint: Theme.ink-2;
+                                width: 22px;
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
                             }
-
-                            Slider {
-                                minimum: 0;
-                                maximum: 1;
-                                value: monitor.brightness_fraction;
-                                changed(new-value) => {
-                                    set-display-brightness(monitor.id, new-value);
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: monitor.name;
+                                    font-size: 13px;
+                                    color: ddc ? Theme.ink : Theme.ink-2;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: ddc ? monitor.connection : "No DDC/CI on this screen";
+                                    font-size: 11px;
+                                    color: Theme.ink-3;
                                 }
                             }
-
-                            Text {
-                                text: Math.round(monitor.brightness_fraction * 100) + "%";
-                                color: #e0e0e0;
-                                width: 36px;
-                            }
                         }
 
-                        if monitor.contrast_available: HorizontalBox {
-                            padding: 0px;
-
-                            Text {
-                                text: "Contrast";
-                                font-size: 11px;
-                                color: #b0b0b0;
-                                width: 62px;
-                            }
-
-                            Slider {
-                                minimum: 0;
-                                maximum: 1;
-                                value: monitor.contrast_fraction;
-                                changed(new-value) => {
-                                    set-display-contrast(monitor.id, new-value);
+                        // One-way from the model: Slint can't two-way bind
+                        // through the `if`. A drag or preset breaks that
+                        // binding, so presets set the slider themselves.
+                        if monitor.brightness-available: VerticalLayout {
+                            brightness := LabeledSlider {
+                                label: "Brightness";
+                                icon: "sun";
+                                value: monitor.brightness-fraction;
+                                changed(level) => {
+                                    set-display-brightness(monitor.id, level);
                                 }
                             }
-
-                            Text {
-                                text: Math.round(monitor.contrast_fraction * 100) + "%";
-                                color: #e0e0e0;
-                                width: 36px;
+                            if monitor.contrast-available: LabeledSlider {
+                                label: "Contrast";
+                                icon: "contrast";
+                                value: monitor.contrast-fraction;
+                                changed(level) => {
+                                    set-display-contrast(monitor.id, level);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-top: 10px;
+                                spacing: 5px;
+                                for preset in [25, 50, 70, 100]: Rectangle {
+                                    property <bool> on: Math.round(brightness.value * 100) == preset;
+                                    height: 24px;
+                                    border-radius: 7px;
+                                    background: on ? Theme.accent-dim : preset-touch.has-hover ? Theme.card-hi : Theme.button;
+                                    accessible-role: button;
+                                    accessible-label: "Brightness " + preset + "%";
+                                    Text {
+                                        text: preset;
+                                        font-size: 11.5px;
+                                        color: on ? Theme.accent : Theme.ink-2;
+                                    }
+                                    preset-touch := TouchArea {
+                                        clicked => {
+                                            brightness.value = preset / 100;
+                                            set-display-brightness(monitor.id, preset / 100);
+                                        }
+                                    }
+                                }
                             }
                         }
 
-                        if !monitor.brightness_available && !monitor.contrast_available: EmptyHint {
-                            text: "DDC/CI not supported by this display.";
+                        if !monitor.brightness-available && monitor.contrast-available: LabeledSlider {
+                            label: "Contrast";
+                            icon: "contrast";
+                            value: monitor.contrast-fraction;
+                            changed(level) => {
+                                set-display-contrast(monitor.id, level);
+                            }
                         }
                     }
                 }

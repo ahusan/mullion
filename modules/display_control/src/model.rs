@@ -8,6 +8,9 @@ pub struct MonitorInfo {
     pub name: String,
     pub brightness: Option<Range>,
     pub contrast: Option<Range>,
+    /// How the screen is plugged in ("DisplayPort", "HDMI"…), when
+    /// Windows' display config says.
+    pub connection: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,6 +51,20 @@ pub fn clean_description(raw: &str) -> String {
     }
 }
 
+/// A `DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY` value as the connector people
+/// know it by; `None` for the obscure or virtual ones.
+pub fn output_technology_label(tech: i32) -> Option<&'static str> {
+    Some(match tech as u32 {
+        0 => "VGA",
+        4 => "DVI",
+        5 => "HDMI",
+        10 | 11 => "DisplayPort",
+        18 => "USB-C",
+        0x8000_0000 => "Built-in",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +94,18 @@ mod tests {
         let range = Range { min: 0, current: 0, max: 100 };
         assert_eq!(range.from_fraction(-0.5), 0);
         assert_eq!(range.from_fraction(1.5), 100);
+    }
+
+    #[test]
+    fn output_technology_labels() {
+        assert_eq!(output_technology_label(10), Some("DisplayPort")); // external
+        assert_eq!(output_technology_label(11), Some("DisplayPort")); // embedded
+        assert_eq!(output_technology_label(5), Some("HDMI"));
+        assert_eq!(output_technology_label(4), Some("DVI"));
+        assert_eq!(output_technology_label(0), Some("VGA"));
+        assert_eq!(output_technology_label(18), Some("USB-C"));
+        assert_eq!(output_technology_label(0x8000_0000u32 as i32), Some("Built-in"));
+        assert_eq!(output_technology_label(17), None);
     }
 
     #[test]
