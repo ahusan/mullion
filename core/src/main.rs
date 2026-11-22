@@ -69,7 +69,9 @@ fn main() {
     };
 
     let settings = Rc::new(RefCell::new(settings::load()));
-    let registry = Rc::new(RefCell::new(mullion_core::build_registry()));
+    let registry = Rc::new(RefCell::new(mullion_core::build_registry(
+        &settings.borrow(),
+    )));
     registry
         .borrow_mut()
         .init_enabled(&settings.borrow().modules);
