@@ -1,3 +1,5 @@
+mod settings;
+pub use settings::Settings;
 mod paths;
 
 #[cfg(windows)]
@@ -12,6 +14,8 @@ use mullion_hotkeys::HotkeyManager;
 
 #[derive(Default)]
 pub struct Capture {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    settings: Settings,
     #[cfg(windows)]
     handle: Option<win32::CaptureHandle>,
     #[cfg(not(windows))]
@@ -28,6 +32,13 @@ fn default_output_dir() -> PathBuf {
 }
 
 impl Capture {
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            settings,
+            ..Self::default()
+        }
+    }
+
     /// The capture panel's "Capture now" button.
     #[cfg(windows)]
     pub fn capture_now(&self) {
@@ -68,7 +79,12 @@ impl Module for Capture {
             return Ok(());
         }
         let manager = HotkeyManager::shared()?;
-        self.handle = Some(win32::spawn(&manager, default_output_dir())?);
+        let output_dir = self
+            .settings
+            .output_dir
+            .clone()
+            .unwrap_or_else(default_output_dir);
+        self.handle = Some(win32::spawn(&manager, output_dir)?);
         Ok(())
     }
 

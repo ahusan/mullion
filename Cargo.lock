@@ -777,6 +777,8 @@ dependencies = [
  "image",
  "mullion-hotkeys",
  "mullion-module-api",
+ "serde",
+ "toml 1.1.4+spec-1.1.0",
  "windows",
 ]
 
@@ -861,6 +863,8 @@ name = "clipboard"
 version = "0.1.0"
 dependencies = [
  "mullion-module-api",
+ "serde",
+ "toml 1.1.4+spec-1.1.0",
  "windows",
 ]
 
@@ -5263,6 +5267,8 @@ version = "0.1.0"
 dependencies = [
  "mullion-module-api",
  "nvml-wrapper",
+ "serde",
+ "toml 1.1.4+spec-1.1.0",
  "windows",
 ]
 
@@ -6547,6 +6553,8 @@ name = "wsl_monitor"
 version = "0.1.0"
 dependencies = [
  "mullion-module-api",
+ "serde",
+ "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]

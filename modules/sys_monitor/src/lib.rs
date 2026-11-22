@@ -1,3 +1,5 @@
+mod settings;
+pub use settings::Settings;
 mod history;
 mod stats;
 
@@ -13,6 +15,8 @@ pub use stats::{DiskStats, GpuStats, NetworkStats, SystemStats};
 
 use mullion_module_api::lock_or_recover;
 use std::collections::VecDeque;
+#[cfg(windows)]
+use std::time::Duration;
 use std::sync::{Arc, Mutex};
 use mullion_module_api::{Module, ModuleError};
 
@@ -27,6 +31,8 @@ struct MonitorState {
 }
 
 pub struct SysMonitor {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    settings: Settings,
     state: Arc<Mutex<MonitorState>>,
     #[cfg(windows)]
     poller: Option<poller::PollerHandle>,
@@ -34,15 +40,22 @@ pub struct SysMonitor {
     running: bool,
 }
 
-impl Default for SysMonitor {
-    fn default() -> Self {
+impl SysMonitor {
+    pub fn new(settings: Settings) -> Self {
         Self {
+            settings,
             state: Arc::new(Mutex::new(MonitorState::default())),
             #[cfg(windows)]
             poller: None,
             #[cfg(not(windows))]
             running: false,
         }
+    }
+}
+
+impl Default for SysMonitor {
+    fn default() -> Self {
+        Self::new(Settings::default())
     }
 }
 
@@ -95,7 +108,10 @@ impl Module for SysMonitor {
         if self.poller.is_some() {
             return Ok(());
         }
-        self.poller = Some(poller::spawn(self.state.clone())?);
+        self.poller = Some(poller::spawn(
+            self.state.clone(),
+            Duration::from_secs(self.settings.poll_interval_secs),
+        )?);
         Ok(())
     }
 

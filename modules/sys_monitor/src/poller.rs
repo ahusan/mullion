@@ -14,8 +14,6 @@ use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Performance::PDH_HCOUNTER;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
-
 pub struct PollerHandle {
     stop_tx: mpsc::Sender<()>,
     join: Option<JoinHandle<()>>,
@@ -94,14 +92,17 @@ impl Counters {
 }
 
 /// Spawns the background thread that owns the PDH query and NVML handle,
-/// sampling every `POLL_INTERVAL` and writing snapshots into `state`.
+/// sampling every `poll_interval` and writing snapshots into `state`.
 /// Blocks until the PDH query is open (or failed to open), so a caller
 /// never observes a half-started module. GPU stats are strictly best-effort
 /// and never block or fail startup - see `GpuSource::open`.
-pub fn spawn(state: Arc<Mutex<MonitorState>>) -> Result<PollerHandle, ModuleError> {
+pub fn spawn(
+    state: Arc<Mutex<MonitorState>>,
+    poll_interval: Duration,
+) -> Result<PollerHandle, ModuleError> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-    let join = std::thread::spawn(move || unsafe { run(state, stop_rx, ready_tx) });
+    let join = std::thread::spawn(move || unsafe { run(state, stop_rx, ready_tx, poll_interval) });
 
     match ready_rx.recv() {
         Ok(Ok(())) => Ok(PollerHandle {
@@ -119,6 +120,7 @@ unsafe fn run(
     state: Arc<Mutex<MonitorState>>,
     stop_rx: mpsc::Receiver<()>,
     ready_tx: mpsc::Sender<Result<(), String>>,
+    poll_interval: Duration,
 ) {
     let counters = match Counters::open() {
         Ok(counters) => counters,
@@ -131,7 +133,7 @@ unsafe fn run(
     let _ = ready_tx.send(Ok(()));
 
     loop {
-        match stop_rx.recv_timeout(POLL_INTERVAL) {
+        match stop_rx.recv_timeout(poll_interval) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 let (cpu_percent, disk, network) = counters.sample();
@@ -186,7 +188,7 @@ unsafe fn run(
                     state.totals,
                     network,
                     disk,
-                    POLL_INTERVAL.as_secs_f64(),
+                    poll_interval.as_secs_f64(),
                 );
                 state.current = Some(sample);
             }

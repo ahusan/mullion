@@ -13,7 +13,6 @@ use std::time::Duration;
 /// Opt-in only (see settings::ModuleToggles default), and real per-poll
 /// overhead (one `wsl.exe` process per running distro every cycle) - so
 /// this stays on the slower end of the plan's suggested 2-5s range.
-const POLL_INTERVAL: Duration = Duration::from_secs(3);
 const SPLIT_MARKER: &str = "---MULLION-SPLIT---";
 
 /// Mullion is a GUI-subsystem process and so owns no console. Without this
@@ -48,16 +47,20 @@ impl PollerHandle {
     }
 }
 
-pub fn spawn(stats: Arc<Mutex<Vec<DistroStats>>>) -> PollerHandle {
+pub fn spawn(stats: Arc<Mutex<Vec<DistroStats>>>, poll_interval: Duration) -> PollerHandle {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let join = std::thread::spawn(move || run(stats, stop_rx));
+    let join = std::thread::spawn(move || run(stats, stop_rx, poll_interval));
     PollerHandle {
         stop_tx,
         join: Some(join),
     }
 }
 
-fn run(stats: Arc<Mutex<Vec<DistroStats>>>, stop_rx: mpsc::Receiver<()>) {
+fn run(
+    stats: Arc<Mutex<Vec<DistroStats>>>,
+    stop_rx: mpsc::Receiver<()>,
+    poll_interval: Duration,
+) {
     let mut previous_cpu: HashMap<String, CpuTimes> = HashMap::new();
 
     loop {
@@ -76,7 +79,7 @@ fn run(stats: Arc<Mutex<Vec<DistroStats>>>, stop_rx: mpsc::Receiver<()>) {
         }
         *lock_or_recover(&stats) = snapshot;
 
-        match stop_rx.recv_timeout(POLL_INTERVAL) {
+        match stop_rx.recv_timeout(poll_interval) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }

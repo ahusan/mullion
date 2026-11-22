@@ -6,3 +6,7 @@ license.workspace = true
 
 [dependencies]
 mullion-module-api = { path = "../../module-api" }
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+toml = "1.1.4"

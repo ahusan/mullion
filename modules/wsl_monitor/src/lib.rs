@@ -1,3 +1,5 @@
+mod settings;
+pub use settings::Settings;
 mod stats;
 
 #[cfg(windows)]
@@ -9,9 +11,13 @@ pub use stats::{parse_wsl_list, DistroInfo};
 
 #[cfg(windows)]
 use std::sync::{Arc, Mutex};
+#[cfg(windows)]
+use std::time::Duration;
 use mullion_module_api::{Module, ModuleError};
 
 pub struct WslMonitor {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    settings: Settings,
     #[cfg(windows)]
     stats: Arc<Mutex<Vec<poller::DistroStats>>>,
     #[cfg(windows)]
@@ -20,9 +26,10 @@ pub struct WslMonitor {
     running: bool,
 }
 
-impl Default for WslMonitor {
-    fn default() -> Self {
+impl WslMonitor {
+    pub fn new(settings: Settings) -> Self {
         Self {
+            settings,
             #[cfg(windows)]
             stats: Arc::new(Mutex::new(Vec::new())),
             #[cfg(windows)]
@@ -30,6 +37,12 @@ impl Default for WslMonitor {
             #[cfg(not(windows))]
             running: false,
         }
+    }
+}
+
+impl Default for WslMonitor {
+    fn default() -> Self {
+        Self::new(Settings::default())
     }
 }
 
@@ -60,7 +73,10 @@ impl Module for WslMonitor {
         if self.poller.is_some() {
             return Ok(());
         }
-        self.poller = Some(poller::spawn(self.stats.clone()));
+        self.poller = Some(poller::spawn(
+            self.stats.clone(),
+            Duration::from_secs(self.settings.poll_interval_secs),
+        ));
         Ok(())
     }
 

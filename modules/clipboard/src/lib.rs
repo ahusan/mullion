@@ -1,3 +1,5 @@
+mod settings;
+pub use settings::Settings;
 mod history;
 
 #[cfg(windows)]
@@ -9,8 +11,6 @@ use mullion_module_api::lock_or_recover;
 use std::sync::{Arc, Mutex};
 use mullion_module_api::{Module, ModuleError};
 
-const HISTORY_CAPACITY: usize = 50;
-
 pub struct Clipboard {
     history: Arc<Mutex<ClipboardHistory>>,
     #[cfg(windows)]
@@ -19,15 +19,21 @@ pub struct Clipboard {
     running: bool,
 }
 
-impl Default for Clipboard {
-    fn default() -> Self {
+impl Clipboard {
+    pub fn new(settings: Settings) -> Self {
         Self {
-            history: Arc::new(Mutex::new(ClipboardHistory::new(HISTORY_CAPACITY))),
+            history: Arc::new(Mutex::new(ClipboardHistory::new(settings.capacity))),
             #[cfg(windows)]
             listener: None,
             #[cfg(not(windows))]
             running: false,
         }
+    }
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Self::new(Settings::default())
     }
 }
 
