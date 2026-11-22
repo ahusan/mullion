@@ -31,6 +31,8 @@ pub struct DistroStats {
     pub ram_total_kb: u64,
     pub disk_used_bytes: u64,
     pub disk_total_bytes: u64,
+    /// Recent CPU %, oldest first, for the panel's sparkline.
+    pub cpu_history: Vec<f32>,
 }
 
 pub struct PollerHandle {
@@ -62,9 +64,16 @@ fn run(
     poll_interval: Duration,
 ) {
     let mut previous_cpu: HashMap<String, CpuTimes> = HashMap::new();
+    let mut cpu_history = HashMap::new();
 
     loop {
-        let snapshot = poll_once(&mut previous_cpu);
+        let mut snapshot = poll_once(&mut previous_cpu);
+        let samples: Vec<(&str, f32)> =
+            snapshot.iter().map(|d| (d.name.as_str(), d.cpu_percent)).collect();
+        let histories = crate::record_cpu_history(&mut cpu_history, &samples);
+        for (distro, history) in snapshot.iter_mut().zip(histories) {
+            distro.cpu_history = history;
+        }
         #[cfg(debug_assertions)]
         for distro in &snapshot {
             eprintln!(
@@ -130,6 +139,7 @@ fn poll_distro(name: &str, previous_cpu: &mut HashMap<String, CpuTimes>) -> Opti
         ram_total_kb: mem.total_kb,
         disk_used_bytes: disk.used_bytes,
         disk_total_bytes: disk.total_bytes,
+        cpu_history: Vec::new(),
     })
 }
 

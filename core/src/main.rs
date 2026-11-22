@@ -547,13 +547,26 @@ fn frost(window: &slint::Window) -> bool {
         && mullion_core::glass::transparency_enabled()
 }
 
-/// `frost` for a frameless window: winit puts the caption buttons back on
-/// every show, and DWM would draw them over the extended frame.
-fn frost_frameless(window: &slint::Window) -> bool {
-    if let Some(hwnd) = window_hwnd(window) {
-        mullion_core::glass::strip_caption_buttons(hwnd);
-    }
-    frost(window)
+/// Frosts a Settings or Clipboard window just after `show()`. On a first
+/// show the native window doesn't exist until the event loop gets to it, so
+/// frosting straight away found no HWND and left the window opaque and
+/// square. A frameless window also loses the caption buttons winit puts
+/// back on every show.
+fn frost_when_shown<C: slint::ComponentHandle + 'static>(
+    component: &C,
+    frameless: bool,
+    set_glass: fn(&C, bool),
+) {
+    let weak = component.as_weak();
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        let Some(component) = weak.upgrade() else { return };
+        if frameless {
+            if let Some(hwnd) = window_hwnd(component.window()) {
+                mullion_core::glass::strip_caption_buttons(hwnd);
+            }
+        }
+        set_glass(&component, frost(component.window()));
+    });
 }
 
 /// Starts a native window move, as if the press landed on a title bar.
@@ -696,7 +709,7 @@ fn open_settings_window(
         refresh_settings_rows(existing, &registry.borrow(), &settings.borrow());
         push_accent(existing.global::<Theme>(), &settings.borrow());
         let _ = existing.show();
-        existing.set_glass(frost_frameless(existing.window()));
+        frost_when_shown(existing, true, SettingsWindow::set_glass);
         return;
     }
 
@@ -813,7 +826,7 @@ fn open_settings_window(
     }
 
     let _ = settings_window.show();
-    settings_window.set_glass(frost_frameless(settings_window.window()));
+    frost_when_shown(&settings_window, true, SettingsWindow::set_glass);
     *slot_ref = Some(settings_window);
 }
 
@@ -831,7 +844,7 @@ fn open_clipboard_window(
         refresh_clipboard_window(existing, &registry.borrow());
         push_accent(existing.global::<Theme>(), settings);
         let _ = existing.show();
-        existing.set_glass(frost(existing.window()));
+        frost_when_shown(existing, false, ClipboardHistoryWindow::set_glass);
         return;
     }
 
@@ -871,7 +884,7 @@ fn open_clipboard_window(
     }
 
     let _ = clipboard_window.show();
-    clipboard_window.set_glass(frost(clipboard_window.window()));
+    frost_when_shown(&clipboard_window, false, ClipboardHistoryWindow::set_glass);
     *slot_ref = Some(clipboard_window);
 }
 
@@ -1231,13 +1244,18 @@ fn refresh_dashboard(
             let rows: Vec<WslDistroRow> = monitor
                 .current()
                 .into_iter()
-                .map(|d| WslDistroRow {
+                .map(|d| {
+                    let cpu_line = sparkline::sparkline_path(&d.cpu_history, 0.0, 100.0, 100.0, 30.0);
+                    WslDistroRow {
+                    cpu_fill: sparkline::area_path(&cpu_line, 100.0, 30.0).into(),
+                    cpu_line: cpu_line.into(),
                     name: d.name.into(),
                     cpu_percent: d.cpu_percent,
                     ram_used_mb: d.ram_used_kb as f32 / 1024.0,
                     ram_total_mb: d.ram_total_kb as f32 / 1024.0,
                     disk_used_gb: (d.disk_used_bytes as f64 / GIB) as f32,
                     disk_total_gb: (d.disk_total_bytes as f64 / GIB) as f32,
+                    }
                 })
                 .collect();
             window.set_wsl_distros(Rc::new(slint::VecModel::from(rows)).into());

@@ -8,6 +8,8 @@ mod poller;
 #[cfg(windows)]
 pub use poller::DistroStats;
 pub use stats::{parse_wsl_list, DistroInfo};
+#[cfg(windows)]
+use stats::record_cpu_history;
 
 #[cfg(windows)]
 use std::sync::{Arc, Mutex};

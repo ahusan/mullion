@@ -60,6 +60,8 @@ export struct WslDistroRow {
     ram_total_mb: float,
     disk_used_gb: float,
     disk_total_gb: float,
+    cpu_line: string,
+    cpu_fill: string,
 }
 
 export struct DisplayRow {
@@ -244,9 +246,13 @@ export component MainWindow inherits Window {
             }
         }
 
+        // A fixed gap, so cards scrolled up stop short of the tab strip.
+        Rectangle {
+            height: 12px;
+        }
+
         ScrollView {
             VerticalLayout {
-                padding-top: 12px;
                 spacing: 6px;
                 alignment: start;
 
@@ -636,56 +642,73 @@ export component MainWindow inherits Window {
                     alignment: start;
                     spacing: 6px;
 
-                    SectionLabel {
+                    if wsl-distros.length == 0: SectionLabel {
                         text: "WSL";
-                        detail: wsl-distros.length == 0 ? "" : wsl-distros.length + " running";
+                        detail: "No distros running";
                     }
 
-                    if wsl-distros.length == 0: Text {
-                        x: 4px;
-                        text: "No distros running";
-                        font-size: 12px;
-                        color: Theme.ink-3;
-                    }
+                    // The same cards as the PC above: CPU | Memory, then Disk.
+                    for distro in wsl-distros: VerticalLayout {
+                        spacing: 6px;
 
-                    for distro in wsl-distros: Card {
-                        spacing: 4px;
+                        SectionLabel {
+                            text: "WSL";
+                            detail: distro.name;
+                        }
+
                         HorizontalLayout {
-                            spacing: 8px;
-                            Icon {
-                                name: "term";
-                                tint: Theme.ink-2;
-                                y: (parent.height - self.height) / 2;
-                            }
-                            Text {
-                                text: distro.name;
-                                font-size: 13px;
-                                font-weight: 600;
-                                color: Theme.ink;
-                                overflow: elide;
-                                vertical-alignment: center;
+                            spacing: 6px;
+                            Card {
                                 horizontal-stretch: 1;
+                                spacing: 2px;
+                                CardHeader {
+                                    label: "CPU";
+                                    detail: "";
+                                }
+                                Metric {
+                                    value: Math.round(distro.cpu-percent) + "%";
+                                }
+                                Sparkline {
+                                    line-commands: distro.cpu-line;
+                                    fill-commands: distro.cpu-fill;
+                                }
                             }
-                            Text {
-                                text: "CPU " + Math.round(distro.cpu-percent) + "%";
-                                font-size: 12px;
-                                color: Theme.ink-2;
-                                vertical-alignment: center;
+                            Card {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                property <float> fraction: distro.ram-total-mb > 0 ? distro.ram-used-mb / distro.ram-total-mb : 0;
+                                CardHeader {
+                                    label: "Memory";
+                                    detail: Math.round(fraction * 100) + "%";
+                                }
+                                Metric {
+                                    value: Math.round(distro.ram-used-mb / 1024 * 10) / 10;
+                                    suffix: "of " + Math.round(distro.ram-total-mb / 1024) + " GB";
+                                }
+                                // Sits the bar on the card's foot, level with
+                                // the CPU sparkline beside it.
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                }
+                                Bar {
+                                    value: fraction;
+                                }
                             }
                         }
-                        CardHeader {
-                            label: "Memory";
-                            detail: Math.round(distro.ram-used-mb / 1024 * 10) / 10 + " of " + Math.round(distro.ram-total-mb / 1024 * 10) / 10 + " GB";
-                        }
-                        Bar {
-                            value: distro.ram-total-mb > 0 ? distro.ram-used-mb / distro.ram-total-mb : 0;
-                        }
-                        CardHeader {
-                            label: "Disk";
-                            detail: Math.round(distro.disk-used-gb * 10) / 10 + " of " + Math.round(distro.disk-total-gb) + " GB";
-                        }
-                        Bar {
-                            value: distro.disk-total-gb > 0 ? distro.disk-used-gb / distro.disk-total-gb : 0;
+
+                        Card {
+                            spacing: 2px;
+                            CardHeader {
+                                label: "Disk";
+                                detail: "";
+                            }
+                            Metric {
+                                value: Math.round(distro.disk-used-gb);
+                                suffix: "of " + Math.round(distro.disk-total-gb) + " GB used";
+                            }
+                            Bar {
+                                value: distro.disk-total-gb > 0 ? distro.disk-used-gb / distro.disk-total-gb : 0;
+                            }
                         }
                     }
                 }

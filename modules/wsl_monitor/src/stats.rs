@@ -3,12 +3,39 @@
 // module's own tests.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use std::collections::{HashMap, VecDeque};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistroInfo {
     pub name: String,
     pub is_default: bool,
     pub running: bool,
     pub wsl_version: u8,
+}
+
+/// Samples kept per distro for its CPU sparkline: two minutes at the
+/// default 3 s poll.
+pub const CPU_HISTORY_LEN: usize = 40;
+
+/// Appends each running distro's CPU % to its history and returns the
+/// histories, oldest first, in `samples` order. Distros missing from
+/// `samples` (stopped since the last poll) are forgotten.
+pub fn record_cpu_history(
+    history: &mut HashMap<String, VecDeque<f32>>,
+    samples: &[(&str, f32)],
+) -> Vec<Vec<f32>> {
+    history.retain(|name, _| samples.iter().any(|(n, _)| n == name));
+    samples
+        .iter()
+        .map(|&(name, cpu)| {
+            let series = history.entry(name.to_string()).or_default();
+            if series.len() == CPU_HISTORY_LEN {
+                series.pop_front();
+            }
+            series.push_back(cpu);
+            series.iter().copied().collect()
+        })
+        .collect()
 }
 
 /// Parses `wsl --list --verbose` output. Skips the header (and any blank
@@ -158,6 +185,19 @@ pub fn parse_df_output(content: &str) -> Option<DiskUsage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_history_keeps_the_newest_samples_per_running_distro() {
+        let mut history = HashMap::new();
+        for i in 0..CPU_HISTORY_LEN + 5 {
+            let ubuntu = record_cpu_history(&mut history, &[("Ubuntu", i as f32), ("Debian", 1.0)]);
+            assert_eq!(ubuntu[0].last(), Some(&(i as f32)));
+        }
+        let rows = record_cpu_history(&mut history, &[("Ubuntu", 99.0)]);
+        assert_eq!(rows[0].len(), CPU_HISTORY_LEN, "capped");
+        assert_eq!(rows[0].first(), Some(&6.0), "oldest samples drop off first");
+        assert!(!history.contains_key("Debian"), "a stopped distro is forgotten");
+    }
 
     #[test]
     fn parses_wsl_list_with_default_marker() {
