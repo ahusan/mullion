@@ -1,4 +1,6 @@
-import { VerticalBox, HorizontalBox, Button, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { TextButton } from "widgets.slint";
 
 export struct ClipboardEntryRow {
     full_text: string,
@@ -9,42 +11,48 @@ export component ClipboardHistoryWindow inherits Window {
     title: "Clipboard History";
     preferred-width: 506px;
     preferred-height: 616px;
-    background: #161616;
+    default-font-family: "Segoe UI Variable Text";
+    background: transparent;
 
+    in property <bool> glass;
     in property <[ClipboardEntryRow]> entries;
 
     callback copy-entry(string);
     callback clear-history();
 
-    VerticalBox {
-        HorizontalBox {
-            Text {
-                text: "Clipboard History";
-                font-size: 18px;
-                font-weight: 700;
-                color: #e0e0e0;
-                horizontal-stretch: 1;
-            }
+    Rectangle {
+        background: glass ? Theme.glass-tint : Theme.solid-bg;
+    }
 
-            Button {
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: "Clipboard history";
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: Theme.ink;
+                }
+                Text {
+                    text: entries.length == 0 ? "Nothing copied yet" : "Click an entry to copy it again";
+                    font-size: 11.5px;
+                    color: Theme.ink-3;
+                }
+            }
+            TextButton {
+                y: (parent.height - self.height) / 2;
                 text: "Clear";
                 enabled: entries.length > 0;
                 clicked => {
                     clear-history();
                 }
             }
-        }
-
-        Text {
-            text: "Click an entry to copy it back to the clipboard.";
-            font-size: 11px;
-            color: #888888;
-        }
-
-        if entries.length == 0: Text {
-            text: "No clipboard history yet.";
-            font-size: 11px;
-            color: #888888;
         }
 
         ScrollView {
@@ -57,20 +65,25 @@ export component ClipboardHistoryWindow inherits Window {
                 // actually renders, so the space reserved for each row
                 // didn't match its real rendered height and rows overlapped.
                 width: 100%;
-                spacing: 4px;
+                spacing: 6px;
+                alignment: start;
 
                 for entry in entries: Rectangle {
-                    background: touch.has-hover ? #2a2a2a : #202020;
-                    border-radius: 6px;
+                    background: touch.has-hover ? Theme.card-hi : Theme.card;
+                    border-radius: Theme.radius-card;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
                     min-height: 40px;
+                    accessible-role: button;
+                    accessible-label: "Copy " + entry.display_text;
 
                     VerticalLayout {
-                        padding: 8px;
-
+                        padding: 10px;
+                        padding-left: 12px;
                         Text {
                             text: entry.display_text;
                             font-size: 12px;
-                            color: #e0e0e0;
+                            color: Theme.ink;
                             wrap: word-wrap;
                         }
                     }

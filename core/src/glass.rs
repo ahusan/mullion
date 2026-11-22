@@ -52,7 +52,8 @@ pub fn strip_caption_buttons(hwnd: windows::Win32::Foundation::HWND) {
 
 /// Asks DWM for a dark, rounded acrylic backdrop behind `hwnd`. Returns
 /// true only if the backdrop itself was accepted (Windows 11 22H2+); the
-/// other calls are best-effort.
+/// other calls are best-effort. The frameless panel also needs
+/// `strip_caption_buttons`; framed windows keep theirs.
 #[cfg(windows)]
 pub fn apply(hwnd: windows::Win32::Foundation::HWND) -> bool {
     use windows::Win32::Graphics::Dwm::{
@@ -73,8 +74,6 @@ pub fn apply(hwnd: windows::Win32::Foundation::HWND) -> bool {
         }
         .is_ok()
     }
-
-    strip_caption_buttons(hwnd);
 
     set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, windows::core::BOOL::from(true));
     set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);

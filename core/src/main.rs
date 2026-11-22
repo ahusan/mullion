@@ -22,6 +22,7 @@ struct DashboardModels {
     displays: Rc<slint::VecModel<DisplayRow>>,
     volume_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
     hidden_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
+    clips: Rc<slint::VecModel<ClipboardEntryRow>>,
     tabs: Rc<slint::VecModel<TabItem>>,
 }
 
@@ -113,6 +114,7 @@ fn main() {
     window.set_tabs(models.tabs.clone().into());
     window.set_volume_sessions(models.volume_sessions.clone().into());
     window.set_hidden_sessions(models.hidden_sessions.clone().into());
+    window.set_clipboard_recent(models.clips.clone().into());
     refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
 
     let last_tray_rect: Rc<Cell<Option<mullion_core::panel_position::ScreenRect>>> =
@@ -131,6 +133,7 @@ fn main() {
         let window_weak = window.as_weak();
         let models = models.clone();
         let settings_window = settings_window.clone();
+        let clipboard_window = clipboard_window.clone();
         window.on_open_settings(move || {
             open_settings_window(
                 &registry,
@@ -138,6 +141,7 @@ fn main() {
                 &window_weak,
                 &models,
                 &settings_window,
+                &clipboard_window,
             );
         });
     }
@@ -187,9 +191,24 @@ fn main() {
 
     {
         let registry = registry.clone();
+        let settings = settings.clone();
         let clipboard_window = clipboard_window.clone();
         window.on_open_clipboard_history(move || {
-            open_clipboard_window(&registry, &clipboard_window);
+            open_clipboard_window(&registry, &settings.borrow(), &clipboard_window);
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_copy_clip(move |text| {
+            if let Some(clipboard) = registry
+                .borrow()
+                .get_as::<clipboard::Clipboard>("clipboard")
+            {
+                if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
+                    mullion_module_api::diagnostics::log(&format!("clipboard: {e}"));
+                }
+            }
         });
     }
 
@@ -263,6 +282,7 @@ fn main() {
         let registry = registry.clone();
         let settings = settings.clone();
         let settings_window = settings_window.clone();
+        let clipboard_window = clipboard_window.clone();
         let models = models.clone();
         let last_tray_rect = last_tray_rect.clone();
         let last_auto_dismiss = last_auto_dismiss.clone();
@@ -290,6 +310,7 @@ fn main() {
                             &window_weak,
                             &models,
                             &settings_window,
+                            &clipboard_window,
                         );
                     }
                 }
@@ -488,7 +509,7 @@ fn position_and_show(
     // came up without the foreground, the dismiss timer would hide it
     // again within a tick and the panel would just blink. This is the same
     // thing tray-icon does before showing its own menu.
-    if let Some(hwnd) = panel_hwnd(window) {
+    if let Some(hwnd) = window_hwnd(window.window()) {
         // The HWND only exists once the window has been shown, so the
         // backdrop goes on here, once. Transparency is re-read every open
         // so flipping it in Windows takes effect without a restart.
@@ -498,9 +519,7 @@ fn position_and_show(
             cell.set(Some(ok));
             ok
         });
-        if applied {
-            mullion_core::glass::strip_caption_buttons(hwnd);
-        }
+        mullion_core::glass::strip_caption_buttons(hwnd);
         window.set_glass(applied && mullion_core::glass::transparency_enabled());
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
@@ -512,7 +531,40 @@ fn position_and_show(
 fn push_accent(theme: Theme<'_>, settings: &Settings) {
     use mullion_core::accent::{self, Accent};
     let rgb = accent::resolve(Accent::parse(&settings.appearance.accent), accent::windows_accent);
-    theme.set_accent(slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
+    theme.set_accent(rgb_color(rgb));
+}
+
+fn rgb_color(rgb: u32) -> slint::Color {
+    slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// Puts the glass backdrop on a framed window (Settings, clipboard
+/// history) after it is shown; returns whether its Slint background should
+/// be the translucent tint.
+fn frost(window: &slint::Window) -> bool {
+    window_hwnd(window).is_some_and(mullion_core::glass::apply)
+        && mullion_core::glass::transparency_enabled()
+}
+
+/// Settings' accent swatches: (id, label, rgb, selected), Windows first.
+/// `windows_rgb` is the live Windows accent, so that swatch shows it.
+fn accent_rows(selected: &str, windows_rgb: u32) -> Vec<(&'static str, &'static str, u32, bool)> {
+    use mullion_core::accent::Accent;
+    let selected = Accent::parse(selected);
+    Accent::ALL
+        .into_iter()
+        .map(|accent| {
+            let label = match accent {
+                Accent::Windows => "Windows accent",
+                Accent::Copper => "Copper",
+                Accent::Blue => "Blue",
+                Accent::Mint => "Mint",
+                Accent::Violet => "Violet",
+            };
+            let rgb = accent.builtin_rgb().unwrap_or(windows_rgb);
+            (accent.id(), label, rgb, accent == selected)
+        })
+        .collect()
 }
 
 /// Used by the tray menu's "Show Mullion" item, which has no click
@@ -595,9 +647,9 @@ fn foreground_is_own_process() -> bool {
 /// The panel's own HWND, via Slint's raw-window-handle integration.
 /// Returns `None` before the window has ever been shown (no platform
 /// window exists yet) or on any non-Win32 backend.
-fn panel_hwnd(window: &MainWindow) -> Option<windows::Win32::Foundation::HWND> {
+fn window_hwnd(window: &slint::Window) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle: slint::WindowHandle = window.window().window_handle();
+    let handle: slint::WindowHandle = window.window_handle();
     let raw = handle.window_handle().ok()?;
     match raw.as_raw() {
         RawWindowHandle::Win32(win32) => {
@@ -616,12 +668,14 @@ fn open_settings_window(
     main_window_weak: &slint::Weak<MainWindow>,
     models: &DashboardModels,
     slot: &Rc<RefCell<Option<SettingsWindow>>>,
+    clipboard_slot: &Rc<RefCell<Option<ClipboardHistoryWindow>>>,
 ) {
     let mut slot_ref = slot.borrow_mut();
     if let Some(existing) = slot_ref.as_ref() {
         refresh_settings_rows(existing, &registry.borrow(), &settings.borrow());
         push_accent(existing.global::<Theme>(), &settings.borrow());
         let _ = existing.show();
+        existing.set_glass(frost(existing.window()));
         return;
     }
 
@@ -691,29 +745,61 @@ fn open_settings_window(
         });
     }
 
+    {
+        let settings = settings.clone();
+        let registry = registry.clone();
+        let main_window_weak = main_window_weak.clone();
+        let slot = slot.clone();
+        let clipboard_slot = clipboard_slot.clone();
+        settings_window.on_pick_accent(move |id| {
+            settings.borrow_mut().appearance.accent = id.to_string();
+            let settings = settings.borrow();
+            if let Err(e) = settings::save(&settings) {
+                mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
+            }
+            if let Some(main_window) = main_window_weak.upgrade() {
+                push_accent(main_window.global::<Theme>(), &settings);
+            }
+            if let Some(clipboard_window) = clipboard_slot.borrow().as_ref() {
+                push_accent(clipboard_window.global::<Theme>(), &settings);
+            }
+            if let Some(settings_window) = slot.borrow().as_ref() {
+                push_accent(settings_window.global::<Theme>(), &settings);
+                refresh_settings_rows(settings_window, &registry.borrow(), &settings);
+            }
+        });
+    }
+
+    settings_window.on_quit(|| {
+        slint::quit_event_loop().ok();
+    });
+
     let _ = settings_window.show();
+    settings_window.set_glass(frost(settings_window.window()));
     *slot_ref = Some(settings_window);
 }
 
-/// Shows the volume mixer panel, creating it on first use - same
-/// reuse-the-existing-window pattern as `open_settings_window`.
 /// Shows the clipboard history panel, creating it on first use - same
 /// reuse-the-existing-window pattern as `open_settings_window`. Entries are
-/// read-only text, so unlike the mixer panel there's no in-progress typing
-/// to protect - a full model replace on every refresh is fine here.
+/// read-only text with no in-progress typing to protect, so a full model
+/// replace on every refresh is fine here.
 fn open_clipboard_window(
     registry: &Rc<RefCell<ModuleRegistry>>,
+    settings: &Settings,
     slot: &Rc<RefCell<Option<ClipboardHistoryWindow>>>,
 ) {
     let mut slot_ref = slot.borrow_mut();
     if let Some(existing) = slot_ref.as_ref() {
         refresh_clipboard_window(existing, &registry.borrow());
+        push_accent(existing.global::<Theme>(), settings);
         let _ = existing.show();
+        existing.set_glass(frost(existing.window()));
         return;
     }
 
     let clipboard_window =
         ClipboardHistoryWindow::new().expect("failed to create clipboard history window");
+    push_accent(clipboard_window.global::<Theme>(), settings);
     refresh_clipboard_window(&clipboard_window, &registry.borrow());
 
     {
@@ -747,6 +833,7 @@ fn open_clipboard_window(
     }
 
     let _ = clipboard_window.show();
+    clipboard_window.set_glass(frost(clipboard_window.window()));
     *slot_ref = Some(clipboard_window);
 }
 
@@ -826,6 +913,20 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
     window.set_hotkeys(Rc::new(slint::VecModel::from(hotkey_rows)).into());
 
     window.set_autostart_enabled(mullion_core::autostart::is_enabled());
+    let windows_rgb = mullion_core::accent::resolve(
+        mullion_core::accent::Accent::Windows,
+        mullion_core::accent::windows_accent,
+    );
+    let accents: Vec<AccentRow> = accent_rows(&settings.appearance.accent, windows_rgb)
+        .into_iter()
+        .map(|(id, label, rgb, selected)| AccentRow {
+            id: id.into(),
+            label: label.into(),
+            colour: rgb_color(rgb),
+            selected,
+        })
+        .collect();
+    window.set_accents(Rc::new(slint::VecModel::from(accents)).into());
     let rows: Vec<ModuleRow> = registry
         .names()
         .map(|name| ModuleRow {
@@ -1071,11 +1172,19 @@ fn refresh_dashboard(
         if let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") {
             let history = clipboard.history_snapshot();
             window.set_clipboard_count(history.len() as i32);
-            let latest = history
-                .first()
-                .map(|text| clipboard::preview(text, 60))
-                .unwrap_or_default();
-            window.set_clipboard_latest_preview(latest.into());
+            let recent: Vec<ClipboardEntryRow> = history
+                .iter()
+                .take(5)
+                .map(|text| ClipboardEntryRow {
+                    display_text: clipboard::preview(text, 80).into(),
+                    full_text: text.as_str().into(),
+                })
+                .collect();
+            // Replaced only on change: twice a second would otherwise
+            // rebuild the cards under the pointer.
+            if models.clips.iter().ne(recent.iter().cloned()) {
+                models.clips.set_vec(recent);
+            }
         }
     }
 
@@ -1104,6 +1213,12 @@ fn refresh_dashboard(
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
             window.set_last_capture_path(path.into());
+            let chord = settings
+                .hotkeys
+                .get("capture.screen")
+                .map(|binding| binding.to_string())
+                .unwrap_or_default();
+            window.set_capture_hotkey(chord.into());
         }
     }
 
@@ -1175,7 +1290,7 @@ fn display_name(id: &str) -> &'static str {
 fn description(id: &str) -> &'static str {
     match id {
         "clipboard" => "Keeps a history of copied text you can click to paste again.",
-        "volume_mixer" => "Master volume on the dashboard; per-app sliders and mute in the mixer panel.",
+        "volume_mixer" => "Master volume and every app's own volume and mute, right in the panel.",
         "sys_monitor" => "Live CPU, RAM, disk, network, and NVIDIA GPU usage.",
         "window_snap" => "Snap the focused window to a screen half with a hotkey.",
         "switcher" => "Cycle recently used windows with a hotkey.",
@@ -1189,6 +1304,17 @@ fn description(id: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accent_rows_list_windows_first_and_mark_the_choice() {
+        let rows = accent_rows("mint", 0x0078d4);
+        assert_eq!(
+            rows.iter().map(|r| r.0).collect::<Vec<_>>(),
+            ["windows", "copper", "blue", "mint", "violet"]
+        );
+        assert_eq!(rows[0].2, 0x0078d4, "the Windows swatch shows the live accent");
+        assert!(rows[3].3 && rows.iter().filter(|r| r.3).count() == 1);
+    }
 
     #[test]
     fn every_action_has_a_settings_description() {

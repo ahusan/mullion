@@ -1,11 +1,11 @@
-import { ListView, VerticalBox, HorizontalBox, Slider, Button, CheckBox, ScrollView } from "std-widgets.slint";
-import { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow } from "settings_window.slint";
-export { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow }
+import { ScrollView } from "std-widgets.slint";
+import { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow, AccentRow } from "settings_window.slint";
+export { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow, AccentRow }
 import { ClipboardHistoryWindow, ClipboardEntryRow } from "clipboard_history_window.slint";
 export { ClipboardHistoryWindow, ClipboardEntryRow }
 import { Theme } from "theme.slint";
 export { Theme }
-import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline, Bar, Chip, TabStrip, TabItem, CardHeader, Metric } from "widgets.slint";
+import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline, Bar, Chip, TabStrip, TabItem, CardHeader, Metric, TextButton } from "widgets.slint";
 export { TabItem }
 import { Icon } from "icons.slint";
 
@@ -105,18 +105,6 @@ component LabeledSlider inherits VerticalLayout {
     }
 }
 
-component EmptyHint inherits Text {
-    font-size: 11px;
-    color: #888888;
-}
-
-component SectionTitle inherits Text {
-    font-size: 11px;
-    font-weight: 700;
-    color: #999999;
-    letter-spacing: 1px;
-}
-
 
 export component MainWindow inherits Window {
     title: "Mullion";
@@ -143,7 +131,8 @@ export component MainWindow inherits Window {
     in property <bool> nothing_enabled;
 
     in property <int> clipboard_count;
-    in property <string> clipboard_latest_preview;
+    in property <[ClipboardEntryRow]> clipboard_recent;
+    in property <string> capture_hotkey;
     in property <[VolumeSessionRow]> volume_sessions;
     in property <[VolumeSessionRow]> hidden_sessions;
     in property <string> output_device;
@@ -187,6 +176,7 @@ export component MainWindow inherits Window {
     callback toggle-mute(int, bool);
     callback set-hidden(string, bool);
     callback open-clipboard-history();
+    callback copy-clip(string);
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
 
@@ -591,24 +581,56 @@ export component MainWindow inherits Window {
                 if effective-tab == 2: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
-                    SectionTitle { text: "CLIPBOARD HISTORY"; }
 
-                    Text {
-                        text: clipboard-count == 0 ? "No clipboard history yet." : clipboard-count + " entries.";
-                        font-size: 11px;
-                        color: #888888;
+                    SectionLabel {
+                        padding-top: 0px;
+                        text: "Recent";
+                        detail: clipboard-count == 0 ? "" : clipboard-count + " in history";
                     }
 
-                    if clipboard-count > 0: Text {
-                        text: clipboard-latest-preview;
+                    if clipboard-count == 0: Text {
+                        x: 4px;
+                        text: "Nothing copied yet";
                         font-size: 12px;
-                        color: #e0e0e0;
-                        overflow: elide;
-                        wrap: no-wrap;
+                        color: Theme.ink-3;
                     }
 
-                    Button {
-                        text: "Open Clipboard History";
+                    for clip in clipboard-recent: Rectangle {
+                        background: clip-touch.has-hover ? Theme.card-hi : Theme.card;
+                        border-radius: Theme.radius-card;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        accessible-role: button;
+                        accessible-label: "Copy " + clip.display-text;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 12px;
+                            spacing: 10px;
+                            Icon {
+                                name: "clip";
+                                tint: Theme.ink-3;
+                                width: 14px;
+                                height: 14px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: clip.display-text;
+                                font-size: 12px;
+                                color: Theme.ink;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        clip-touch := TouchArea {
+                            clicked => {
+                                copy-clip(clip.full-text);
+                            }
+                        }
+                    }
+
+                    TextButton {
+                        text: "Open history";
                         clicked => {
                             open-clipboard-history();
                         }
@@ -618,25 +640,52 @@ export component MainWindow inherits Window {
                 if effective-tab == 4: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
-                    SectionTitle { text: "WSL MONITOR"; }
 
-                    if wsl-distros.length == 0: EmptyHint {
-                        text: "No running distros.";
+                    if wsl-distros.length == 0: Text {
+                        x: 4px;
+                        text: "No distros running";
+                        font-size: 12px;
+                        color: Theme.ink-3;
                     }
 
-                    for distro in wsl-distros: VerticalLayout {
-                        spacing: 2px;
-
-                        Text {
-                            text: distro.name;
-                            font-weight: 600;
-                            color: #e0e0e0;
+                    for distro in wsl-distros: Card {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Icon {
+                                name: "term";
+                                tint: Theme.ink-2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: distro.name;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: "CPU " + Math.round(distro.cpu-percent) + "%";
+                                font-size: 12px;
+                                color: Theme.ink-2;
+                                vertical-alignment: center;
+                            }
                         }
-
-                        Text {
-                            text: "CPU " + Math.round(distro.cpu-percent) + "%  RAM " + Math.round(distro.ram-used-mb) + "/" + Math.round(distro.ram-total-mb) + " MB  Disk " + (Math.round(distro.disk-used-gb * 10) / 10) + "/" + (Math.round(distro.disk-total-gb * 10) / 10) + " GB";
-                            font-size: 11px;
-                            color: #b0b0b0;
+                        CardHeader {
+                            label: "Memory";
+                            detail: Math.round(distro.ram-used-mb / 1024 * 10) / 10 + " of " + Math.round(distro.ram-total-mb / 1024 * 10) / 10 + " GB";
+                        }
+                        Bar {
+                            value: distro.ram-total-mb > 0 ? distro.ram-used-mb / distro.ram-total-mb : 0;
+                        }
+                        CardHeader {
+                            label: "Disk";
+                            detail: Math.round(distro.disk-used-gb * 10) / 10 + " of " + Math.round(distro.disk-total-gb) + " GB";
+                        }
+                        Bar {
+                            value: distro.disk-total-gb > 0 ? distro.disk-used-gb / distro.disk-total-gb : 0;
                         }
                     }
                 }
@@ -644,24 +693,61 @@ export component MainWindow inherits Window {
                 if effective-tab == 3: VerticalLayout {
                     alignment: start;
                     spacing: 6px;
-                    SectionTitle { text: "SCREEN CAPTURE"; }
 
-                    Button {
-                        text: "Capture Now";
-                        clicked => {
-                            capture-now();
+                    Rectangle {
+                        height: 96px;
+                        background: shot-touch.has-hover ? Theme.card-hi : Theme.card;
+                        border-radius: Theme.radius-card;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        accessible-role: button;
+                        accessible-label: "Capture screen";
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Icon {
+                                name: "cam";
+                                tint: Theme.accent;
+                                width: 26px;
+                                height: 26px;
+                                x: (parent.width - self.width) / 2;
+                            }
+                            Text {
+                                text: "Capture screen";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                horizontal-alignment: center;
+                            }
+                            if capture-hotkey != "": Text {
+                                text: capture-hotkey;
+                                font-size: 11px;
+                                color: Theme.ink-3;
+                                horizontal-alignment: center;
+                            }
+                        }
+                        shot-touch := TouchArea {
+                            clicked => {
+                                capture-now();
+                            }
                         }
                     }
 
-                    Text {
-                        text: last-capture-path == "" ? "No captures yet." : last-capture-path;
-                        font-size: 11px;
-                        color: #888888;
-                        wrap: word-wrap;
+                    SectionLabel {
+                        text: "Last capture";
                     }
-
-                    if last-capture-path != "": Button {
-                        text: "Open Captures Folder";
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        Text {
+                            text: last-capture-path == "" ? "No captures yet" : last-capture-path;
+                            font-size: 11.5px;
+                            color: Theme.ink-3;
+                            overflow: elide;
+                        }
+                    }
+                    if last-capture-path != "": TextButton {
+                        text: "Open folder";
                         clicked => {
                             open-captures-folder();
                         }

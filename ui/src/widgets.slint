@@ -344,3 +344,61 @@ export component Metric inherits HorizontalLayout {
         vertical-alignment: bottom;
     }
 }
+
+// On/off pill in the accent (Settings), instead of Fluent's Switch.
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled(bool);
+    width: 34px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.checked ? Theme.accent : Theme.track;
+    accessible-role: switch;
+    accessible-checked: root.checked;
+    Rectangle {
+        x: root.checked ? root.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.checked ? Theme.on-accent : Theme.knob;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+// Quiet text button: "Open history", "Open folder", "Quit Mullion".
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 28px;
+    border-radius: 8px;
+    background: !root.enabled ? Theme.button : touch.has-hover ? Theme.card-hi : Theme.button;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: root.text;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: root.danger ? Theme.danger : Theme.ink-2;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
