@@ -4,250 +4,236 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mullion for Windows</title>
-<meta name="description" content="Mullion is a free, open-source Windows tray toolkit in native Rust: clipboard history, per-app volume, system monitor, window snapping, app switcher, screen capture, WSL and DDC/CI monitor control. No telemetry, no admin prompt.">
-<meta name="color-scheme" content="light dark">
+<meta name="description" content="Mullion is a free, open-source Windows tray toolkit in native Rust: clipboard history, per-app volume, system monitor, window snapping, app switcher, screenshots, WSL and DDC/CI monitor control. No telemetry, no admin prompt.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#16121f">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3ClinearGradient id='g' x1='0' y1='8' x2='0' y2='92' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23F2B07E'/%3E%3Cstop offset='1' stop-color='%23C25E33'/%3E%3C/linearGradient%3E%3Cg fill='none' stroke='url(%23g)' stroke-width='11.5'%3E%3Crect x='14.25' y='14.25' width='71.5' height='71.5' rx='13.75'/%3E%3Cpath d='M50 14v72M14 41.5h72'/%3E%3C/g%3E%3C/svg%3E">
 <style>
   :root {
-    --glass: #dce5e8;        /* page: daylight through glass */
-    --pane: #eef3f4;         /* content panes */
-    --ink: #142228;
-    --ink-soft: #46585f;
-    --copper-hi: #f2b07e;    /* the icon's gradient, top */
-    --copper-lo: #c25e33;    /* the icon's gradient, bottom */
-    --copper-text: #93421f;  /* copper dark enough for body-size text */
-    --verdigris: #2c6f63;    /* aged copper: "on by default" */
-    --sky-hi: #c4d5dc;
-    --sky-lo: #e9f0f2;
-    --streak: rgba(255, 255, 255, .55);
-    --bars: linear-gradient(180deg, var(--copper-hi), var(--copper-lo));
-    --btn: linear-gradient(180deg, #b8592d, #8c3d1c);
-    --code-bg: #142228;
-    --code-ink: #e7eef0;
+    --dusk: #16121f;          /* page */
+    --dusk-2: #1f1a2c;        /* raised surfaces */
+    --line: #2e2840;          /* hairlines */
+    --ink: #f2eef8;
+    --ink-soft: #a9a1bb;
+    --lilac: #e4a3e6;         /* the app's own accent */
+    --lilac-deep: #b873c4;
+    --copper-hi: #f2b07e;     /* the mark's gradient */
+    --copper-lo: #c25e33;
+    --copper: linear-gradient(180deg, var(--copper-hi), var(--copper-lo));
 
     --sans: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --text: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, monospace;
     --gutter: clamp(16px, 4vw, 40px);
-    --max: 1160px;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --glass: #0f1a20;
-      --pane: #15232b;
-      --ink: #e2eaed;
-      --ink-soft: #9db0b7;
-      --copper-hi: #f2b07e;
-      --copper-lo: #b4552b;
-      --copper-text: #f0a274;
-      --verdigris: #6fc2b1;
-      --sky-hi: #1d313b;
-      --sky-lo: #121f26;
-      --streak: rgba(255, 255, 255, .07);
-      --code-bg: #0a1216;
-      --code-ink: #dbe5e8;
-    }
+    --max: 1180px;
   }
 
   *, *::before, *::after { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
   body {
     margin: 0;
-    background: var(--glass);
+    background: var(--dusk);
     color: var(--ink);
-    font: 400 1.0625rem/1.6 var(--sans);
+    font: 400 1.0625rem/1.6 var(--text);
     text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
   }
-  img { max-width: 100%; display: block; }
-  a { color: var(--copper-text); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+  img, video { max-width: 100%; display: block; }
+  a { color: var(--lilac); text-underline-offset: .2em; text-decoration-thickness: 1px; }
   a:hover { text-decoration-thickness: 2px; }
-  :focus-visible { outline: 3px solid var(--copper-lo); outline-offset: 3px; border-radius: 4px; }
-  code, kbd { font-family: var(--mono); font-size: .9em; }
-  h1, h2, h3 { line-height: 1.08; margin: 0; font-weight: 650; letter-spacing: -.02em; }
-  h2 { font-size: clamp(2rem, 4.2vw, 3rem); max-width: 18ch; }
-  h3 { font-size: 1.125rem; letter-spacing: -.005em; line-height: 1.25; }
+  :focus-visible { outline: 2px solid var(--lilac); outline-offset: 3px; border-radius: 6px; }
+  code, kbd, .path { font-family: var(--mono); font-size: .875em; }
+  .path { overflow-wrap: anywhere; }
+  h1, h2, h3 { font-family: var(--sans); margin: 0; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+  h2 { font-size: clamp(2rem, 4.4vw, 3.25rem); letter-spacing: -.03em; max-width: 16ch; }
+  h3 { font-size: 1.125rem; letter-spacing: -.01em; line-height: 1.3; }
   p { margin: 0; }
 
   .wrap { max-width: var(--max); margin: 0 auto; padding: 0 var(--gutter); }
-  section { padding: clamp(64px, 10vw, 128px) 0 0; }
-  .lede { color: var(--ink-soft); max-width: 58ch; margin-top: 20px; font-size: 1.125rem; }
+  section { padding-top: clamp(96px, 13vw, 168px); }
+  .lede { color: var(--ink-soft); max-width: 52ch; margin-top: 20px; font-size: 1.1875rem; line-height: 1.55; }
   .skip { position: absolute; left: -9999px; }
-  .skip:focus { left: 16px; top: 16px; background: var(--pane); padding: 8px 12px; z-index: 2; }
+  .skip:focus { left: 16px; top: 16px; background: var(--dusk-2); padding: 8px 12px; z-index: 5; }
 
-  /* ---- the mark ---------------------------------------------------- */
-  .mark { width: 28px; height: 28px; flex: none; }
-
-  /* ---- header ------------------------------------------------------ */
-  header .wrap {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 16px; padding-top: 20px; padding-bottom: 20px; flex-wrap: wrap;
-  }
-  .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 650; font-size: 1.25rem; letter-spacing: -.01em; }
-  nav { display: flex; gap: clamp(14px, 3vw, 28px); font-size: .9375rem; }
+  /* ---- header ------------------------------------------------------- */
+  .mark { width: 26px; height: 26px; flex: none; }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 22px; padding-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font: 600 1.1875rem var(--sans); letter-spacing: -.01em; }
+  nav { display: flex; align-items: center; gap: clamp(16px, 3vw, 32px); font-size: .9375rem; }
   nav a { color: var(--ink-soft); text-decoration: none; }
   nav a:hover { color: var(--ink); }
+  nav .nav-get { color: var(--dusk); background: var(--ink); padding: 7px 14px; border-radius: 999px; font-weight: 600; }
+  nav .nav-get:hover { color: var(--dusk); background: #fff; }
 
-  /* ---- buttons ----------------------------------------------------- */
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 32px; }
+  /* ---- buttons ------------------------------------------------------ */
   .btn {
-    display: inline-flex; flex-direction: column; gap: 2px;
-    padding: 14px 22px 13px; border-radius: 12px;
-    background: var(--btn); color: #fff; text-decoration: none;
-    font-weight: 650; font-size: 1.0625rem; line-height: 1.2;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
+    display: inline-flex; align-items: center; gap: 12px;
+    padding: 15px 24px; border-radius: 14px;
+    background: var(--copper); color: #2a1206; text-decoration: none;
+    font: 650 1.0625rem/1.2 var(--sans);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 10px 30px -10px rgba(226, 132, 80, .55);
+    transition: transform .15s ease, filter .15s ease;
   }
-  .btn small { font-weight: 400; font-size: .8125rem; opacity: .85; }
-  .btn:hover { filter: brightness(1.08); }
-  .btn:active { filter: brightness(.95); }
-  .quiet { font-weight: 550; }
+  .btn svg { width: 18px; height: 18px; flex: none; }
+  .btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
+  .btn:active { transform: none; filter: brightness(.96); }
+  .btn-note { color: var(--ink-soft); font-size: .9375rem; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 32px; }
 
-  /* ---- a window: copper frame, mullions, glazing ------------------- */
-  /* Every copper bar on the page is a gap between panes, the way a real
-     mullion is. The frame is padding; bars are grid gaps showing the
-     frame's gradient through. */
-  .window {
-    --frame: 12px; --bar: 9px;
-    margin: 0;
-    padding: var(--frame);
-    border-radius: calc(var(--frame) * 2.1);
-    background: var(--bars);
+  /* ---- hero --------------------------------------------------------- */
+  .hero { padding-top: clamp(28px, 5vw, 64px); }
+  .hero-top { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: end; }
+  .hero h1 { font-size: clamp(2.75rem, 7vw, 5.75rem); letter-spacing: -.045em; line-height: .98; font-weight: 600; }
+  .hero h1 span { display: block; color: var(--ink-soft); }
+  .hero .lede { margin-top: 0; font-size: 1.125rem; }
+  .hero .actions { margin-top: 26px; }
+
+  /* The stage: a window cut by the mark's mullion and transom, dusk behind
+     the glass, a taskbar along the sill and Mullion's panel over the tray. */
+  .stage {
+    position: relative; margin-top: clamp(40px, 6vw, 64px);
+    aspect-ratio: 16 / 9; min-height: 520px;
+    padding: 10px; border-radius: 30px; background: var(--copper);
+    box-shadow: 0 40px 120px -40px rgba(242, 160, 110, .35);
   }
-  .glazing {
-    display: grid; gap: var(--bar);
-    border-radius: calc(var(--frame) * .9);
-    overflow: hidden;
-  }
-  .cols-2 { grid-template-columns: 1fr 1fr; }
-  .label {
-    background: var(--pane);
-    padding: 10px 14px;
-    font-size: .875rem; font-weight: 600; line-height: 1.3;
-  }
-  .label span { display: block; font-weight: 400; color: var(--ink-soft); font-size: .8125rem; }
-  .shot {
-    position: relative;
-    aspect-ratio: 11 / 16;
+  .glass {
+    position: relative; height: 100%; border-radius: 21px; overflow: hidden;
     background:
-      linear-gradient(128deg, transparent 0 34%, var(--streak) 34% 39%, transparent 39% 44%, var(--streak) 44% 45.5%, transparent 45.5%),
-      linear-gradient(180deg, var(--sky-hi), var(--sky-lo));
+      radial-gradient(120% 70% at 70% 118%, rgba(242,176,126,.95) 0%, rgba(214,110,70,.55) 26%, transparent 58%),
+      radial-gradient(80% 60% at 18% 100%, rgba(228,163,230,.35), transparent 70%),
+      linear-gradient(180deg, #120f1d 0%, #241a3c 46%, #4a2a4f 78%, #7a3f4a 100%);
   }
-  .shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; background: #161616; }
-
-  /* ---- hero -------------------------------------------------------- */
-  section.hero { padding-top: 0; }
-  .hero .wrap {
-    display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-    gap: clamp(40px, 6vw, 88px); align-items: center;
-    padding-top: clamp(32px, 6vw, 72px);
+  /* the bars: a mullion down the middle, a transom at 41.5% like the mark */
+  .glass::before, .glass::after { content: ""; position: absolute; background: var(--copper); z-index: 1; }
+  .glass::before { left: calc(50% - 5px); top: 0; bottom: 0; width: 10px; }
+  .glass::after { top: calc(41.5% - 5px); left: 0; right: 0; height: 10px; }
+  .streak {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background: linear-gradient(118deg, transparent 0 30%, rgba(255,255,255,.05) 30% 36%, transparent 36% 41%, rgba(255,255,255,.035) 41% 42.5%, transparent 42.5%);
   }
-  .hero h1 { font-size: clamp(2.6rem, 6.4vw, 5rem); letter-spacing: -.035em; line-height: 1; max-width: 12ch; }
-  .hero .lede { font-size: 1.1875rem; }
-  .facts { list-style: none; padding: 0; margin: 28px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
-  .facts li { padding: 5px 12px; border-radius: 999px; background: var(--pane); font-size: .875rem; color: var(--ink-soft); }
-  .hero .window { --frame: 14px; --bar: 11px; max-width: 560px; justify-self: end; width: 100%; }
-
-  /* the one orchestrated moment: glazing set into the frame on load */
+  .taskbar {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; height: 52px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(24, 20, 34, .82); border-top: 1px solid rgba(255,255,255,.08);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  }
+  .apps { display: flex; gap: 10px; }
+  .apps i { width: 30px; height: 30px; border-radius: 8px; background: rgba(255,255,255,.1); display: block; }
+  .apps i:nth-child(2) { background: rgba(228,163,230,.28); }
+  .apps i:nth-child(4) { background: rgba(242,176,126,.3); }
+  .tray { position: absolute; right: 14px; top: 0; bottom: 0; display: flex; align-items: center; gap: 4px; color: #e9e4f2; font: 400 .75rem/1.25 var(--text); }
+  .tray svg { width: 16px; height: 16px; }
+  .tray .t { display: grid; place-items: center; width: 32px; height: 36px; border-radius: 6px; }
+  .tray .t.on { background: rgba(255,255,255,.12); }
+  .tray .t.on svg { width: 18px; height: 18px; }
+  .clock { text-align: right; padding: 0 6px 0 8px; }
+  .flyout {
+    position: absolute; z-index: 3; right: 18px; bottom: 64px;
+    width: clamp(240px, 31%, 372px); aspect-ratio: 574 / 774;
+    border-radius: 12px; overflow: hidden; background: #2a2a2e;
+    box-shadow: 0 30px 80px -10px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.08);
+  }
+  .flyout video, .flyout img { width: 100%; height: 100%; object-fit: cover; }
   @media (prefers-reduced-motion: no-preference) {
-    .hero .glazing > * { animation: glaze .7s cubic-bezier(.2, .7, .2, 1) both; }
-    .hero .glazing > :nth-child(2) { animation-delay: .08s; }
-    .hero .glazing > :nth-child(3) { animation-delay: .16s; }
-    .hero .glazing > :nth-child(4) { animation-delay: .24s; }
-    @keyframes glaze { from { opacity: 0; } }
+    /* the one orchestrated moment: the panel rises from the tray, as it does */
+    .flyout { animation: rise .8s cubic-bezier(.2, .8, .2, 1) .25s both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(28px); } }
+  }
+  .caption { position: absolute; z-index: 3; left: 28px; bottom: 76px; max-width: 34ch; color: rgba(242,238,248,.92); font: 500 .9375rem/1.45 var(--sans); }
+  .caption b { display: block; font-weight: 600; font-size: 1.0625rem; color: #fff; }
+
+  .proof { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(24px, 4vw, 56px); margin-top: clamp(40px, 6vw, 64px); }
+  .proof p { color: var(--ink-soft); margin-top: 8px; font-size: 1rem; }
+
+  /* ---- tour: the app's own tab bar ----------------------------------- */
+  .tour { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: clamp(32px, 6vw, 96px); align-items: center; margin-top: 48px; }
+  .tabs {
+    display: flex; gap: 4px; padding: 5px; border-radius: 14px; background: #1a1724;
+    box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; scrollbar-width: none;
+    grid-column: 1 / -1;
+  }
+  .tabs button {
+    flex: 1 0 auto; padding: 11px 18px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--ink-soft); font: 500 .9688rem var(--text); cursor: pointer;
+    transition: background .15s ease, color .15s ease;
+  }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-selected="true"] { background: #34303f; color: var(--lilac); }
+  .tour-copy h3 { font-size: clamp(1.75rem, 3.2vw, 2.5rem); letter-spacing: -.03em; line-height: 1.08; max-width: 16ch; }
+  .tour-copy p { color: var(--ink-soft); margin-top: 18px; max-width: 46ch; font-size: 1.0938rem; }
+  .tour-copy .tag { display: inline-block; margin-top: 22px; font-size: .875rem; color: var(--ink-soft); padding: 4px 12px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); }
+  .tour-shot { border-radius: 14px; overflow: hidden; background: #2a2a2e; aspect-ratio: 575 / 775; box-shadow: 0 30px 80px -20px rgba(0,0,0,.7), 0 0 0 1px rgba(255,255,255,.07); }
+  .tour-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .tour-panel { display: contents; }
+  .tour-panel[hidden] { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .tour-panel:not([hidden]) > * { animation: swap .35s ease both; }
+    @keyframes swap { from { opacity: 0; } }
   }
 
-  /* ---- why: three columns split by mullions ------------------------ */
-  .split {
-    display: grid; grid-template-columns: repeat(3, 1fr);
-    gap: 6px; background: var(--bars); margin-top: 48px;
-  }
-  .split > div { background: var(--glass); padding: 4px 28px 4px 0; }
-  .split > div + div { padding-left: 28px; }
-  .split p { color: var(--ink-soft); margin-top: 10px; }
-
-  /* ---- modules: an eight-pane window ------------------------------- */
-  .modules .window { --frame: 10px; --bar: 7px; margin-top: 48px; }
-  .grid-8 { grid-template-columns: repeat(4, 1fr); }
-  .module { background: var(--pane); padding: 22px 20px 20px; display: flex; flex-direction: column; gap: 10px; min-height: 196px; }
-  .module p { color: var(--ink-soft); font-size: .9688rem; line-height: 1.5; }
-  .state { margin-top: auto; font-size: .8125rem; display: flex; align-items: center; gap: 8px; color: var(--ink-soft); padding-top: 6px; }
-  .state::before { content: ""; width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--verdigris); }
+  /* ---- all eight ----------------------------------------------------- */
+  .modules { list-style: none; padding: 0; margin: 48px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(32px, 6vw, 80px); }
+  .modules li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; padding: 22px 0; border-top: 1px solid var(--line); }
+  .modules h3 { font-size: 1.0625rem; }
+  .modules p { grid-column: 1; color: var(--ink-soft); font-size: .9688rem; line-height: 1.5; }
+  .state { grid-row: 1; grid-column: 2; font-size: .8125rem; color: var(--ink-soft); display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--lilac); }
   .state.opt::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-soft); }
-  .module .why-opt { font-size: .875rem; }
 
-  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 6vw, 80px); align-items: center; margin-top: clamp(48px, 7vw, 88px); }
-  .pair .window { max-width: 560px; width: 100%; }
-  .pair h3 { font-size: clamp(1.5rem, 2.6vw, 2rem); letter-spacing: -.02em; line-height: 1.15; max-width: 20ch; }
-  .pair p { color: var(--ink-soft); margin-top: 16px; max-width: 52ch; }
-  .pair p + p { margin-top: 12px; }
-  .pair .demo { display: block; margin-top: 28px; width: 100%; max-width: 287px; height: auto; border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / .35); }
+  /* ---- privacy ------------------------------------------------------- */
+  .promises { margin: 48px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px clamp(28px, 4vw, 56px); }
+  .promises > div { padding-top: 20px; border-top: 1px solid var(--line); }
+  dt { font: 600 1.0625rem var(--sans); letter-spacing: -.01em; }
+  dd { margin: 8px 0 0; color: var(--ink-soft); font-size: .9688rem; }
+  .page-note { margin-top: 48px; color: var(--ink-soft); font-size: .9375rem; }
 
-  /* ---- privacy & lightness ----------------------------------------- */
-  .promise { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(40px, 6vw, 88px); align-items: start; margin-top: 48px; }
-  dl { margin: 0; display: grid; gap: 0; }
-  dl > div { padding: 18px 0; border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
-  dl > div:first-child { border-top: 0; padding-top: 0; }
-  dt { font-weight: 650; font-size: 1.0625rem; }
-  dd { margin: 6px 0 0; color: var(--ink-soft); max-width: 56ch; }
-  .promise .window { --frame: 12px; --bar: 9px; max-width: 340px; width: 100%; justify-self: center; }
-  .page-note { margin-top: 28px; padding-left: 16px; border-left: 5px solid var(--copper-lo); color: var(--ink-soft); font-size: .9688rem; max-width: 56ch; }
+  /* ---- install: a real sequence, so it gets numbers ------------------ */
+  .steps { list-style: none; counter-reset: step; padding: 0; margin: 48px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(24px, 3vw, 40px); }
+  .steps > li { counter-increment: step; min-width: 0; }
+  .steps > li::before { content: counter(step); display: block; font: 600 2.75rem/1 var(--sans); letter-spacing: -.04em; color: var(--lilac); margin-bottom: 16px; }
+  .steps p { color: var(--ink-soft); margin-top: 10px; font-size: .9688rem; }
+  .ui-btn { font: 600 .875em var(--text); padding: 1px 7px; border-radius: 4px; background: var(--dusk-2); color: var(--ink); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); }
+  pre { margin: 12px 0 0; padding: 12px 14px; border-radius: 10px; background: #100d18; box-shadow: inset 0 0 0 1px var(--line); color: #e4dff0; font: .8125rem/1.5 var(--mono); overflow-x: auto; white-space: pre; }
 
-  /* ---- install: a real sequence, so it gets numbers ---------------- */
-  .steps { list-style: none; counter-reset: step; padding: 0; margin: 48px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; background: var(--bars); }
-  .steps > li { counter-increment: step; background: var(--glass); padding: 8px 32px 32px 0; position: relative; }
-  .steps > li:nth-child(even) { padding-left: 32px; padding-right: 0; }
-  .steps > li:nth-child(n+3) { padding-top: 32px; padding-bottom: 8px; }
-  .steps > li::before {
-    content: counter(step);
-    display: block; font-size: 2.5rem; font-weight: 650; line-height: 1; letter-spacing: -.03em;
-    color: var(--copper-text); margin-bottom: 14px;
-  }
-  .steps h3 { font-size: 1.25rem; }
-  .steps p { color: var(--ink-soft); margin-top: 10px; max-width: 52ch; }
-  .steps .actions { margin-top: 18px; }
-  .ui-btn { font: 600 .875em var(--sans); padding: 1px 8px; border-radius: 4px; background: var(--pane); color: var(--ink); white-space: nowrap; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent); }
-  pre {
-    margin: 14px 0 0; padding: 14px 16px; border-radius: 10px;
-    background: var(--code-bg); color: var(--code-ink);
-    font: .875rem/1.5 var(--mono); overflow-x: auto; white-space: pre;
-  }
-  .path { font-family: var(--mono); font-size: .875em; overflow-wrap: anywhere; }
+  .closing { margin-top: clamp(80px, 10vw, 120px); padding: clamp(40px, 6vw, 64px); border-radius: 28px; background: linear-gradient(180deg, #241a3c, #3c2546); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 28px; }
+  .closing h2 { font-size: clamp(1.75rem, 3.6vw, 2.5rem); max-width: 20ch; }
 
-  /* ---- footer ------------------------------------------------------ */
-  footer { margin-top: clamp(80px, 12vw, 144px); padding: 0 0 48px; }
-  footer .rule { height: 6px; background: var(--bars); }
-  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 20px 40px; padding-top: 32px; font-size: .9375rem; color: var(--ink-soft); }
+  /* ---- footer -------------------------------------------------------- */
+  footer { margin-top: clamp(72px, 10vw, 120px); border-top: 1px solid var(--line); }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 20px 40px; padding-top: 32px; padding-bottom: 48px; font-size: .9375rem; color: var(--ink-soft); }
   footer .brand { font-size: 1.0625rem; }
   footer ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+  footer a { color: var(--ink-soft); }
   footer p { margin-top: 10px; max-width: 46ch; }
 
-  /* ---- narrower screens ------------------------------------------- */
+  /* ---- narrower screens --------------------------------------------- */
   @media (max-width: 960px) {
-    .grid-8 { grid-template-columns: repeat(2, 1fr); }
-    .hero .wrap, .pair, .promise { grid-template-columns: minmax(0, 1fr); }
-    .hero .window { justify-self: start; }
-    .pair .window { order: 2; }
-    .promise .window { justify-self: start; }
+    .hero-top, .tour { grid-template-columns: minmax(0, 1fr); }
+    .tour-shot { max-width: 420px; }
+    .promises { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .caption { display: none; }
   }
   @media (max-width: 720px) {
-    /* mullions turn into transoms: the bars run across instead of down */
-    .split, .steps { grid-template-columns: minmax(0, 1fr); }
-    .split > div, .split > div + div { padding: 24px 0; }
-    .split > div:first-child { padding-top: 0; }
-    .split > div:last-child { padding-bottom: 0; }
-    .steps > li, .steps > li:nth-child(even), .steps > li:nth-child(n+3) { padding: 28px 0; }
-    .steps > li:first-child { padding-top: 0; }
-    .steps > li:last-child { padding-bottom: 0; }
+    .stage { aspect-ratio: 4 / 5; min-height: 0; padding: 7px; border-radius: 22px; }
+    .glass { border-radius: 16px; }
+    .glass::before { left: calc(50% - 3px); width: 7px; }
+    .glass::after { top: calc(41.5% - 3px); height: 7px; }
+    .flyout { width: 72%; right: 50%; transform: translateX(50%); bottom: 62px; }
+    @media (prefers-reduced-motion: no-preference) {
+      @keyframes rise { from { opacity: 0; transform: translate(50%, 28px); } to { transform: translateX(50%); } }
+    }
+    .apps { display: none; }
+    .proof, .modules, .promises { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 560px) {
     body { font-size: 1rem; }
-    nav a:not(:last-child) { display: none; }
-    .grid-8 { grid-template-columns: minmax(0, 1fr); }
-    .module { min-height: 0; }
-    .window { --frame: 9px; --bar: 7px; }
-    .hero .window { --frame: 10px; --bar: 7px; }
-    .label { padding: 8px 10px; }
-    .label span { display: none; }
-    .btn { width: 100%; }
+    nav a:not(.nav-get) { display: none; }
+    .steps { grid-template-columns: minmax(0, 1fr); }
+    .btn { width: 100%; justify-content: center; }
+    .tabs button { padding: 10px 14px; }
+    .clock { display: none; }
   }
 </style>
 </head>
@@ -265,6 +251,7 @@
         <path d="M50 14v72M14 41.5h72"/>
       </g>
     </symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </defs>
 </svg>
 
@@ -272,10 +259,11 @@
   <div class="wrap">
     <a class="brand" href="#top" aria-label="Mullion home"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg>Mullion</a>
     <nav aria-label="Sections">
-      <a href="#modules">Modules</a>
+      <a href="#tour">Tour</a>
       <a href="#private">Privacy</a>
       <a href="#install">Install</a>
       <a href="https://github.com/ahusan/mullion">GitHub</a>
+      <a class="nav-get" href="https://github.com/ahusan/mullion/releases/latest">Download</a>
     </nav>
   </div>
 </header>
@@ -283,217 +271,194 @@
 <main id="main">
   <section class="hero" id="top">
     <div class="wrap">
-      <div>
-        <h1>Eight Windows utilities in one tray icon.</h1>
-        <p class="lede">Mullion is a free, open-source toolkit that lives in the notification area: clipboard history, a per-app volume mixer, a system monitor, window snapping, an app switcher, screen capture, and monitors for WSL and your displays. Written in Rust, with nothing running in a browser.</p>
-        <div class="actions">
-          <a class="btn" href="https://github.com/ahusan/mullion/releases/latest">Download for Windows<small>v0.1.0 installer, no admin prompt</small></a>
-          <a class="quiet" href="https://github.com/ahusan/mullion">Read the source on GitHub</a>
+      <div class="hero-top">
+        <h1>Eight Windows utilities. <span>One tray icon.</span></h1>
+        <div>
+          <p class="lede">Clipboard history, a volume slider for every app, a system monitor, window snapping, an app switcher and screenshots, in one small native app that sits next to your clock.</p>
+          <div class="actions">
+            <a class="btn" href="https://github.com/ahusan/mullion/releases/latest"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a>
+            <span class="btn-note">Free and open source. No admin prompt.</span>
+          </div>
         </div>
-        <ul class="facts" aria-label="At a glance">
-          <li>MIT licensed</li>
-          <li>No telemetry</li>
-          <li>No Electron or .NET</li>
-          <li>Per-user install</li>
-        </ul>
       </div>
 
-      <figure class="window" aria-label="Mullion tray panels">
-        <div class="glazing cols-2">
-          <div class="label">System monitor<span>CPU, RAM, GPU, network, disk</span></div>
-          <div class="label">Volume mixer<span>Every app inline, with its icon</span></div>
-          <div class="shot"><img src="img/panel-system.png" width="440" height="640" alt="Mullion's system monitor panel with sparklines for CPU, RAM, GPU, network and disk" onerror="this.remove()"></div>
-          <div class="shot"><img src="img/panel-volume.png" width="440" height="640" alt="Mullion's volume tab with master volume and each app's icon, slider and mute button" onerror="this.remove()"></div>
+      <div class="stage">
+        <div class="glass">
+          <div class="streak" aria-hidden="true"></div>
+          <p class="caption"><b>Click the tray icon.</b>Everything you copied, every snip you took, every app's volume. One panel, opened in a blink.</p>
+          <div class="flyout">
+            <video class="demo" src="img/clipboard-demo.mp4" poster="img/panel-clipboard.png" width="574" height="774" autoplay muted loop playsinline aria-label="Mullion's panel: copying text, searching the clipboard history, and a new snip landing in the Screenshots grid"></video>
+          </div>
+          <div class="taskbar" aria-hidden="true">
+            <div class="apps"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="tray">
+              <span class="t"><svg viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="t on"><svg><use href="#mark"/></svg></span>
+              <span class="t"><svg viewBox="0 0 16 16"><path d="M2 6h2.5L8 3v10L4.5 10H2z" fill="currentColor"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.3 6.3 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span>
+              <span class="clock">10:42 AM<br>11/22/2026</span>
+            </div>
+          </div>
         </div>
-      </figure>
-    </div>
-  </section>
+      </div>
 
-  <section id="why">
-    <div class="wrap">
-      <h2>Fewer things in the tray, more that they show you.</h2>
-      <div class="split">
+      <div class="proof">
         <div>
           <h3>One app instead of five</h3>
-          <p>A clipboard manager, a volume mixer, a resource monitor, a window snapper and an Alt+Tab replacement usually means five installers, five tray icons and five update schedules. Mullion is one process with one settings window.</p>
+          <p>A clipboard manager, a mixer, a monitor, a snapper and an Alt+Tab replacement, as one process with one settings window.</p>
         </div>
         <div>
-          <h3>Light because it's native</h3>
-          <p>Rust and Slint, compiled to a single Windows executable. No Electron, no webview, no .NET runtime to bring along.</p>
+          <h3>Native, not a browser</h3>
+          <p>Rust and Slint compiled to a single executable. No Electron, no webview, no .NET runtime.</p>
         </div>
         <div>
-          <h3>It shows what Windows hides</h3>
-          <p>Task Manager lumps WSL into one process; Mullion breaks out CPU, RAM and disk per distro. And it sets an external monitor's brightness and contrast over DDC/CI, right from the tray.</p>
+          <h3>Nothing leaves your PC</h3>
+          <p>No telemetry and no network calls. Your clipboard history stays in a folder you can open.</p>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="modules" id="modules">
+  <section id="tour">
     <div class="wrap">
-      <h2>Eight modules. Switch off any of them.</h2>
-      <p class="lede">Each module runs on its own. Turn one off in Settings and it holds no threads, hooks or handles, so you only pay for what you use.</p>
-
-      <div class="window">
-        <div class="glazing grid-8">
-          <article class="module">
-            <h3>Clipboard history</h3>
-            <p>Your last 200 copies, text and images, searchable and kept across restarts. Click one to copy it again.</p>
-            <span class="state">On by default</span>
-          </article>
-          <article class="module">
-            <h3>Per-app volume mixer</h3>
-            <p>Master volume plus every app that's playing sound, inline with its icon, a slider and mute. Hide the ones you never touch.</p>
-            <span class="state">On by default</span>
-          </article>
-          <article class="module">
-            <h3>System monitor</h3>
-            <p>CPU, RAM, GPU, network and disk, each with a sparkline.</p>
-            <span class="state">On by default</span>
-          </article>
-          <article class="module">
-            <h3>Window snapping</h3>
-            <p>Snap a window to the left, right, top or bottom half with a hotkey.</p>
-            <span class="state">On by default</span>
-          </article>
-          <article class="module">
-            <h3>App switcher</h3>
-            <p>An Alt+Tab replacement with live previews of each window.</p>
-            <span class="state">On by default</span>
-          </article>
-          <article class="module">
-            <h3>Screenshots</h3>
-            <p>Every snip you take, in a grid, one click from your clipboard again. Full-screen capture by hotkey.</p>
-            <span class="state">On by default</span>
-          </article>
-          <article class="module">
-            <h3>WSL monitor</h3>
-            <p>CPU, RAM and disk for each WSL distro, which Task Manager can't show.</p>
-            <p class="why-opt">It checks each distro on a timer, so you turn it on.</p>
-            <span class="state opt">Opt-in</span>
-          </article>
-          <article class="module">
-            <h3>Display control</h3>
-            <p>Monitor brightness and contrast over DDC/CI.</p>
-            <p class="why-opt">Support varies across monitors, docks and KVMs, so you turn it on.</p>
-            <span class="state opt">Opt-in</span>
-          </article>
+      <h2>Every panel, a click from the tray.</h2>
+      <div class="tour">
+        <div class="tabs" role="tablist" aria-label="Mullion's panels">
+          <button role="tab" id="t-clip" aria-controls="p-clip" aria-selected="true">Clipboard</button>
+          <button role="tab" id="t-shots" aria-controls="p-shots" aria-selected="false">Screenshots</button>
+          <button role="tab" id="t-sys" aria-controls="p-sys" aria-selected="false">System</button>
+          <button role="tab" id="t-vol" aria-controls="p-vol" aria-selected="false">Volume</button>
+          <button role="tab" id="t-disp" aria-controls="p-disp" aria-selected="false">Display</button>
+          <button role="tab" id="t-set" aria-controls="p-set" aria-selected="false">Settings</button>
         </div>
-      </div>
 
-      <div class="pair">
-        <div>
-          <h3>Copy it once, paste it whenever.</h3>
-          <p>The last 200 things you copied, text and images, kept across restarts. Type to search, click to put one back on the clipboard.</p>
-          <p>Every snip you take with Win+Shift+S lands in Screenshots, so the one you pasted an hour ago is one click away.</p>
-          <video class="demo" src="img/clipboard-demo.mp4" poster="img/panel-clipboard.png" width="287" height="387" autoplay muted loop playsinline aria-label="Copying text, searching the clipboard history, and a new snip landing in the Screenshots grid"></video>
-          <script>if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const v = document.querySelector('video.demo'); v.removeAttribute('autoplay'); v.pause(); v.controls = true; }</script>
-        </div>
-        <figure class="window" aria-label="Clipboard history and screenshots">
-          <div class="glazing cols-2">
-            <div class="label">Clipboard history<span>Search everything you copied</span></div>
-            <div class="label">Screenshots<span>Recent snips, one click to copy</span></div>
-            <div class="shot"><img src="img/panel-clipboard.png" width="440" height="640" alt="Mullion's clipboard tab with a search box and recent text and image copies" onerror="this.remove()"></div>
-            <div class="shot"><img src="img/panel-screenshots.png" width="440" height="640" alt="Mullion's screenshots tab with Snip area and Full screen buttons above a grid of recent snips" onerror="this.remove()"></div>
+        <div class="tour-panel" role="tabpanel" id="p-clip" aria-labelledby="t-clip">
+          <div class="tour-copy">
+            <h3>Copy it once, paste it whenever.</h3>
+            <p>Your last 200 copies, text and images, kept across restarts. Type to search, click one to put it back on the clipboard. Copies a password manager marks private are never recorded.</p>
           </div>
-        </figure>
-      </div>
-
-      <div class="pair">
-        <figure class="window" aria-label="App switcher and display control">
-          <div class="glazing cols-2">
-            <div class="label">App switcher<span>Live window previews</span></div>
-            <div class="label">Display control<span>Brightness and contrast</span></div>
-            <div class="shot"><img src="img/switcher.png" width="440" height="640" alt="Mullion's app switcher showing live previews of open windows" onerror="this.remove()"></div>
-            <div class="shot"><img src="img/panel-display.png" width="440" height="640" alt="Mullion's display panel with brightness and contrast sliders for each monitor" onerror="this.remove()"></div>
+          <div class="tour-shot"><img src="img/panel-clipboard.png" width="575" height="775" alt="The clipboard tab: a search box above recent text and image copies" loading="lazy"></div>
+        </div>
+        <div class="tour-panel" role="tabpanel" id="p-shots" aria-labelledby="t-shots">
+          <div class="tour-copy">
+            <h3>The snip from an hour ago, one click away.</h3>
+            <p>Every Win+Shift+S snip lands in a grid. Click one and it's on your clipboard again. Full-screen captures go to a PNG and the clipboard by hotkey.</p>
           </div>
-        </figure>
-        <div>
-          <h3>Panels that answer straight away.</h3>
-          <p>Anything that talks to slow hardware, like audio devices or a monitor's DDC/CI bus, runs on its own worker thread and keeps a fresh snapshot ready. Opening a panel reads that snapshot, so a sluggish device can't freeze the window.</p>
-          <p>Drag a volume or brightness slider and the newest value wins. A poll landing mid-drag won't yank the slider back.</p>
+          <div class="tour-shot"><img src="img/panel-screenshots.png" width="575" height="775" alt="The screenshots tab: Snip area and Full screen buttons above a grid of recent snips" loading="lazy"></div>
+        </div>
+        <div class="tour-panel" role="tabpanel" id="p-sys" aria-labelledby="t-sys">
+          <div class="tour-copy">
+            <h3>See what your PC is doing.</h3>
+            <p>CPU with a bar for every thread, GPU load, temperature and power on any vendor, memory pressure, network and disk, each with a live graph. Turn on WSL to see every distro too.</p>
+          </div>
+          <div class="tour-shot"><img src="img/panel-system.png" width="575" height="775" alt="The system tab: CPU, GPU, memory, network, disk and WSL cards with live graphs" loading="lazy"></div>
+        </div>
+        <div class="tour-panel" role="tabpanel" id="p-vol" aria-labelledby="t-vol">
+          <div class="tour-copy">
+            <h3>Every app gets its own slider.</h3>
+            <p>Master output plus each app that's playing sound, with its icon and a mute button. Hide the ones you never touch.</p>
+          </div>
+          <div class="tour-shot"><img src="img/panel-volume.png" width="575" height="775" alt="The volume tab: master output and a slider for each app, with icons" loading="lazy"></div>
+        </div>
+        <div class="tour-panel" role="tabpanel" id="p-disp" aria-labelledby="t-disp">
+          <div class="tour-copy">
+            <h3>Brightness without the monitor buttons.</h3>
+            <p>Set an external monitor's brightness and contrast over DDC/CI, right from the tray. Support varies across monitors, docks and KVMs, so it's off until you turn it on.</p>
+          </div>
+          <div class="tour-shot"><img src="img/panel-display.png" width="575" height="775" alt="The display tab: brightness and contrast sliders for each monitor" loading="lazy"></div>
+        </div>
+        <div class="tour-panel" role="tabpanel" id="p-set" aria-labelledby="t-set">
+          <div class="tour-copy">
+            <h3>Switch off what you don't use.</h3>
+            <p>Each module runs on its own. Turn one off and it starts no threads and installs no hooks. Settings live in a plain config.toml you can read and back up.</p>
+          </div>
+          <div class="tour-shot"><img src="img/settings.png" width="593" height="797" alt="The settings window with a switch for each module" loading="lazy"></div>
         </div>
       </div>
+    </div>
+  </section>
+
+  <section id="modules">
+    <div class="wrap">
+      <h2>All eight, each with its own switch.</h2>
+      <ul class="modules">
+        <li><h3>Clipboard history</h3><span class="state">On</span><p>The last 200 copies, text and images, searchable and kept across restarts.</p></li>
+        <li><h3>Screenshots</h3><span class="state">On</span><p>Recent snips in a grid, one click to copy again. Full-screen capture by hotkey.</p></li>
+        <li><h3>Volume mixer</h3><span class="state">On</span><p>Master volume plus every app that's playing sound, with its icon.</p></li>
+        <li><h3>System monitor</h3><span class="state">On</span><p>CPU, GPU, memory, network and disk, each with a live graph.</p></li>
+        <li><h3>Window snapping</h3><span class="state">On</span><p>Snap a window to the left, right, top or bottom half with a hotkey.</p></li>
+        <li><h3>App switcher</h3><span class="state">On</span><p>An Alt+Tab replacement with live previews of each window.</p></li>
+        <li><h3>WSL monitor</h3><span class="state opt">Opt-in</span><p>CPU, memory and disk for each WSL distro, which Task Manager can't show.</p></li>
+        <li><h3>Display control</h3><span class="state opt">Opt-in</span><p>External monitor brightness and contrast over DDC/CI.</p></li>
+      </ul>
     </div>
   </section>
 
   <section id="private">
     <div class="wrap">
       <h2>Nothing leaves your machine.</h2>
-      <div class="promise">
+      <dl class="promises">
         <div>
-          <dl>
-            <div>
-              <dt>No telemetry, no network calls</dt>
-              <dd>Mullion doesn't phone home, check in, or send usage data. It makes no network connections at all.</dd>
-            </div>
-            <div>
-              <dt>No admin prompt</dt>
-              <dd>It installs per-user into <span class="path">%LOCALAPPDATA%\Programs\Mullion</span> and uninstalls from Add/Remove Programs like anything else.</dd>
-            </div>
-            <div>
-              <dt>Off really means off</dt>
-              <dd>A disabled module starts no threads and installs no hooks. It isn't hidden; it isn't running.</dd>
-            </div>
-            <div>
-              <dt>Your copies stay yours</dt>
-              <dd>Clipboard history is saved in <span class="path">%LOCALAPPDATA%\mullion\clipboard</span>. Copies a password manager marks private are never recorded, and Clear deletes every saved one.</dd>
-            </div>
-            <div>
-              <dt>Settings in a plain file</dt>
-              <dd>Everything lives in <span class="path">%APPDATA%\Mullion\config.toml</span>, which you can read, back up, or edit. It stays put if you uninstall.</dd>
-            </div>
-            <div>
-              <dt>Open source, MIT licensed</dt>
-              <dd>Every line is on <a href="https://github.com/ahusan/mullion">GitHub</a>. Read it, build it yourself, or fork it.</dd>
-            </div>
-          </dl>
-          <p class="page-note">This page keeps the same promise: no analytics, no web fonts, no scripts from anywhere else.</p>
+          <dt>No telemetry</dt>
+          <dd>Mullion doesn't phone home, check in, or send usage data. It makes no network connections at all.</dd>
         </div>
-
-        <figure class="window" aria-label="Mullion settings">
-          <div class="glazing">
-            <div class="label">Settings<span>Turn each module on or off</span></div>
-            <div class="shot"><img src="img/settings.png" width="440" height="640" alt="Mullion's settings window with a switch for each module" onerror="this.remove()"></div>
-          </div>
-        </figure>
-      </div>
+        <div>
+          <dt>Your copies stay yours</dt>
+          <dd>Clipboard history is saved in <span class="path">%LOCALAPPDATA%\mullion\clipboard</span>. Clear deletes every saved copy.</dd>
+        </div>
+        <div>
+          <dt>No admin prompt</dt>
+          <dd>It installs per-user into <span class="path">%LOCALAPPDATA%\Programs\Mullion</span> and uninstalls from Add/Remove Programs.</dd>
+        </div>
+        <div>
+          <dt>Off really means off</dt>
+          <dd>A disabled module starts no threads and installs no hooks. It isn't hidden; it isn't running.</dd>
+        </div>
+        <div>
+          <dt>Settings in a plain file</dt>
+          <dd>Everything lives in <span class="path">%APPDATA%\Mullion\config.toml</span>, which you can read, back up, or edit.</dd>
+        </div>
+        <div>
+          <dt>Open source, MIT licensed</dt>
+          <dd>Every line is on <a href="https://github.com/ahusan/mullion">GitHub</a>. Read it, build it yourself, or fork it.</dd>
+        </div>
+      </dl>
+      <p class="page-note">This page keeps the same promise: no analytics, no web fonts, no scripts from anywhere else.</p>
     </div>
   </section>
 
   <section id="install">
     <div class="wrap">
-      <h2>Install it in a minute.</h2>
-      <p class="lede">Windows will warn you about the installer the first time. Here's why, and how to check it yourself.</p>
+      <h2>Installed in a minute.</h2>
+      <p class="lede">Windows warns you about the installer the first time. Here's why, and how to check it yourself.</p>
       <ol class="steps">
         <li>
           <h3>Download the installer</h3>
-          <p>Get <span class="path">Mullion-Setup-0.1.0.exe</span> from the latest GitHub release. Releases are built from a tagged commit by GitHub Actions, and the public workflow log shows which commit each installer came from.</p>
-          <div class="actions">
-            <a class="btn" href="https://github.com/ahusan/mullion/releases/latest">Download for Windows<small>Latest release on GitHub</small></a>
-          </div>
+          <p>Get <span class="path">Mullion-Setup-0.1.0.exe</span> from the latest GitHub release, built from a tagged commit by GitHub Actions.</p>
         </li>
         <li>
-          <h3>Check the checksum (optional)</h3>
-          <p>Every release publishes a <code>.sha256</code> file next to the installer. Compare it with the hash of what you downloaded:</p>
-          <pre><code>Get-FileHash .\Mullion-Setup-0.1.0.exe -Algorithm SHA256</code></pre>
-          <p>The workflow log on GitHub prints the same checksum when it builds the release.</p>
+          <h3>Check the checksum</h3>
+          <p>Optional. Each release has a <code>.sha256</code> file next to the installer. Compare it with:</p>
+          <pre><code>Get-FileHash .\Mullion-Setup-0.1.0.exe</code></pre>
         </li>
         <li>
           <h3>Get past SmartScreen</h3>
-          <p>The installer isn't code-signed. Trusted signing keys have to live on a hardware token or a cloud HSM, which isn't worth it for a project this size. So Windows will say "Windows protected your PC". Click <span class="ui-btn">More info</span>, then <span class="ui-btn">Run anyway</span>.</p>
+          <p>The installer isn't code-signed, so Windows says "Windows protected your PC". Click <span class="ui-btn">More info</span>, then <span class="ui-btn">Run anyway</span>.</p>
         </li>
         <li>
           <h3>Find it in the tray</h3>
-          <p>The installer offers a Start Menu shortcut and a start-at-sign-in option. Mullion then sits in the notification area; open Settings from there to choose your modules.</p>
+          <p>Mullion starts next to your clock. Open Settings from its menu to choose your modules.</p>
         </li>
       </ol>
+
+      <div class="closing">
+        <h2>Put eight tools in one tray icon.</h2>
+        <a class="btn" href="https://github.com/ahusan/mullion/releases/latest"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a>
+      </div>
     </div>
   </section>
 </main>
 
 <footer>
-  <div class="rule" aria-hidden="true"></div>
   <div class="wrap">
     <div>
       <a class="brand" href="#top"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg>Mullion</a>
@@ -507,5 +472,31 @@
     </ul>
   </div>
 </footer>
+
+<script>
+  // Reduced motion: the demo waits for a click instead of playing.
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const v = document.querySelector('video.demo'); v.removeAttribute('autoplay'); v.pause(); v.controls = true;
+  }
+  // Tour tabs: without this script every panel shows, stacked.
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  const show = (tab, focus) => {
+    tabs.forEach(t => {
+      const on = t === tab;
+      t.setAttribute('aria-selected', on);
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) tab.focus();
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t));
+    t.addEventListener('keydown', e => {
+      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (d) show(tabs[(i + d + tabs.length) % tabs.length], true);
+    });
+  });
+  show(tabs[0]);
+</script>
 </body>
 </html>
