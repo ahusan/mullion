@@ -7,7 +7,7 @@ pub mod store;
 #[cfg(windows)]
 mod win32;
 
-pub use history::{display_text, is_private, preview, ClipboardHistory, Entry, EntryKind};
+pub use history::{is_private, preview, relative_time, ClipboardHistory, Entry, EntryKind};
 
 use mullion_module_api::lock_or_recover;
 use mullion_module_api::{Module, ModuleError};
@@ -125,22 +125,6 @@ impl Clipboard {
 
     #[cfg(not(windows))]
     pub fn copy_entry(&self, _id: u64) -> Result<(), ModuleError> {
-        Err(ModuleError("clipboard is Windows-only".to_string()))
-    }
-
-    /// Most-recent-first text entries. Text-only adapter for the panel until
-    /// it moves to `search`.
-    pub fn history_snapshot(&self) -> Vec<String> {
-        self.search("").into_iter().filter_map(|e| e.text).collect()
-    }
-
-    #[cfg(windows)]
-    pub fn copy_to_clipboard(&self, text: &str) -> Result<(), ModuleError> {
-        win32::set_clipboard_text(text)
-    }
-
-    #[cfg(not(windows))]
-    pub fn copy_to_clipboard(&self, _text: &str) -> Result<(), ModuleError> {
         Err(ModuleError("clipboard is Windows-only".to_string()))
     }
 

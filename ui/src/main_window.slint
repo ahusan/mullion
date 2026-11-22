@@ -1,13 +1,22 @@
 import { ScrollView } from "std-widgets.slint";
 import { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow, AccentRow } from "settings_window.slint";
 export { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow, AccentRow }
-import { ClipboardHistoryWindow, ClipboardEntryRow } from "clipboard_history_window.slint";
-export { ClipboardHistoryWindow, ClipboardEntryRow }
 import { Theme } from "theme.slint";
 export { Theme }
 import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline, Bar, Chip, TabStrip, TabItem, CardHeader, Metric, TextButton } from "widgets.slint";
 export { TabItem }
 import { Icon } from "icons.slint";
+
+// One clipboard history entry. `id` is the history id as text (Slint has
+// no 64-bit integers).
+export struct ClipRow {
+    id: string,
+    is-image: bool,
+    text: string,
+    thumb: image,
+    size: string,
+    age: string,
+}
 
 export struct VolumeSessionRow {
     pid: int,
@@ -134,7 +143,11 @@ export component MainWindow inherits Window {
     in property <bool> nothing_enabled;
 
     in property <int> clipboard_count;
-    in property <[ClipboardEntryRow]> clipboard_recent;
+    in property <[ClipRow]> clips;
+    in-out property <string> clip-query;
+    // The entry just copied back, which shows "Copied" for a moment.
+    in property <string> copied-id;
+    property <bool> confirm-clear;
     in property <string> capture_hotkey;
     in property <[VolumeSessionRow]> volume_sessions;
     in property <[VolumeSessionRow]> hidden_sessions;
@@ -176,8 +189,9 @@ export component MainWindow inherits Window {
     callback set-volume(int, float);
     callback toggle-mute(int, bool);
     callback set-hidden(string, bool);
-    callback open-clipboard-history();
     callback copy-clip(string);
+    callback clip-query-edited();
+    callback clear-clips();
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
 
@@ -599,57 +613,128 @@ export component MainWindow inherits Window {
                     alignment: start;
                     spacing: 6px;
 
-                    SectionLabel {
-                        padding-top: 0px;
-                        text: "Recent";
-                        detail: clipboard-count == 0 ? "" : clipboard-count + " in history";
+                    Rectangle {
+                        height: 32px;
+                        background: Theme.card;
+                        border-radius: Theme.radius-card;
+                        border-width: 1px;
+                        border-color: search.has-focus ? Theme.accent : Theme.card-border;
+                        if clip-query == "": Text {
+                            x: 12px;
+                            height: parent.height;
+                            text: "Search copies";
+                            font-size: 12px;
+                            color: Theme.ink-3;
+                            vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            search := TextInput {
+                                text <=> root.clip-query;
+                                single-line: true;
+                                font-size: 12px;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                accessible-label: "Search copies";
+                                edited => {
+                                    clip-query-edited();
+                                }
+                            }
+                        }
                     }
 
-                    if clipboard-count == 0: Text {
+                    HorizontalLayout {
+                        spacing: 10px;
+                        SectionLabel {
+                            padding-top: 0px;
+                            horizontal-stretch: 1;
+                            text: clip-query == "" ? "History" : "Matches";
+                            detail: clipboard-count == 0 ? "" : clipboard-count + " in history";
+                        }
+                        // Two clicks, so a stray one can't wipe 200 copies.
+                        if clipboard-count > 0: TextButton {
+                            height: 24px;
+                            horizontal-stretch: 0;
+                            text: confirm-clear ? "Clear all?" : "Clear";
+                            danger: confirm-clear;
+                            clicked => {
+                                if (confirm-clear) {
+                                    confirm-clear = false;
+                                    clear-clips();
+                                } else {
+                                    confirm-clear = true;
+                                }
+                            }
+                        }
+                        Timer {
+                            interval: 3s;
+                            running: confirm-clear;
+                            triggered => {
+                                confirm-clear = false;
+                            }
+                        }
+                    }
+
+                    if clips.length == 0: Text {
                         x: 4px;
-                        text: "Nothing copied yet";
+                        text: clip-query == "" ? "Copy something and it shows up here." : "No copies match";
                         font-size: 12px;
                         color: Theme.ink-3;
                     }
 
-                    for clip in clipboard-recent: Rectangle {
+                    for clip in clips: Rectangle {
                         background: clip-touch.has-hover ? Theme.card-hi : Theme.card;
                         border-radius: Theme.radius-card;
                         border-width: 1px;
                         border-color: Theme.card-border;
                         accessible-role: button;
-                        accessible-label: "Copy " + clip.display-text;
+                        accessible-label: clip.is-image ? "Copy image " + clip.size : "Copy " + clip.text;
                         HorizontalLayout {
                             padding: 10px;
                             padding-left: 12px;
                             spacing: 10px;
-                            Icon {
-                                name: "clip";
-                                tint: Theme.ink-3;
-                                width: 14px;
-                                height: 14px;
-                                y: (parent.height - self.height) / 2;
+                            if clip.is-image: Image {
+                                source: clip.thumb;
+                                height: 64px;
+                                width: min(240px, 64px * clip.thumb.width / max(clip.thumb.height, 1));
+                                image-fit: contain;
                             }
-                            Text {
-                                text: clip.display-text;
+                            if clip.is-image: Rectangle {
+                                horizontal-stretch: 1;
+                            }
+                            if !clip.is-image: Text {
+                                text: clip.text;
                                 font-size: 12px;
                                 color: Theme.ink;
+                                wrap: word-wrap;
                                 overflow: elide;
-                                vertical-alignment: center;
+                                // Two lines at most.
+                                height: min(self.preferred-height, 34px);
+                                vertical-alignment: top;
                                 horizontal-stretch: 1;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                if clip.is-image: Text {
+                                    text: clip.size;
+                                    font-size: 11px;
+                                    color: Theme.ink-2;
+                                    horizontal-alignment: right;
+                                }
+                                Text {
+                                    text: copied-id == clip.id ? "Copied" : clip.age;
+                                    font-size: 11px;
+                                    color: copied-id == clip.id ? Theme.accent : Theme.ink-3;
+                                    horizontal-alignment: right;
+                                }
                             }
                         }
                         clip-touch := TouchArea {
                             clicked => {
-                                copy-clip(clip.full-text);
+                                copy-clip(clip.id);
                             }
-                        }
-                    }
-
-                    TextButton {
-                        text: "Open history";
-                        clicked => {
-                            open-clipboard-history();
                         }
                     }
                 }

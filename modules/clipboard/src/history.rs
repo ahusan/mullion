@@ -159,6 +159,17 @@ impl ClipboardHistory {
     }
 }
 
+/// "just now", "2m ago", "2h ago", "3d ago": how long before `now` a copy
+/// was made, both in unix seconds. A time in the future reads "just now".
+pub fn relative_time(now: u64, then: u64) -> String {
+    match now.saturating_sub(then) {
+        s if s < 60 => "just now".to_string(),
+        s if s < 3600 => format!("{}m ago", s / 60),
+        s if s < 86_400 => format!("{}h ago", s / 3600),
+        s => format!("{}d ago", s / 86_400),
+    }
+}
+
 /// The registered formats apps add to say "keep this copy out of history".
 /// Password managers set them; Windows' own clipboard history honours them.
 pub const PRIVACY_FORMATS: [&str; 3] = [
@@ -187,19 +198,6 @@ pub fn preview(text: &str, max_chars: usize) -> String {
         format!("{truncated}\u{2026}")
     } else {
         collapsed
-    }
-}
-
-/// A near-verbatim clipboard entry for display where line breaks should be
-/// preserved and shown word-wrapped, unlike `preview`'s single-line
-/// collapse - still capped so a genuinely enormous paste doesn't render as
-/// an unbounded wall of text.
-pub fn display_text(text: &str, max_chars: usize) -> String {
-    if text.chars().count() > max_chars {
-        let truncated: String = text.chars().take(max_chars).collect();
-        format!("{truncated}\u{2026}")
-    } else {
-        text.to_string()
     }
 }
 
@@ -316,6 +314,15 @@ mod tests {
     }
 
     #[test]
+    fn relative_time_reads_like_a_person() {
+        assert_eq!(relative_time(1000, 995), "just now");
+        assert_eq!(relative_time(1000, 880), "2m ago");
+        assert_eq!(relative_time(10_000, 2800), "2h ago");
+        assert_eq!(relative_time(300_000, 300_000 - 3 * 86_400), "3d ago");
+        assert_eq!(relative_time(1000, 2000), "just now");
+    }
+
+    #[test]
     fn private_formats_mean_record_nothing() {
         assert!(is_private(&[("ExcludeClipboardContentFromMonitorProcessing", None)]));
         assert!(is_private(&[("Clipboard Viewer Ignore", None)]));
@@ -349,17 +356,5 @@ mod tests {
     #[test]
     fn preview_leaves_short_text_untouched() {
         assert_eq!(preview("short", 100), "short");
-    }
-
-    #[test]
-    fn display_text_preserves_line_breaks() {
-        assert_eq!(display_text("line one\nline two", 100), "line one\nline two");
-    }
-
-    #[test]
-    fn display_text_truncates_long_text_with_an_ellipsis() {
-        let text = "a".repeat(50);
-        let result = display_text(&text, 10);
-        assert_eq!(result, format!("{}\u{2026}", "a".repeat(10)));
     }
 }

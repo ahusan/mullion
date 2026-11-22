@@ -22,7 +22,10 @@ struct DashboardModels {
     displays: Rc<slint::VecModel<DisplayRow>>,
     volume_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
     hidden_sessions: Rc<slint::VecModel<VolumeSessionRow>>,
-    clips: Rc<slint::VecModel<ClipboardEntryRow>>,
+    clips: Rc<slint::VecModel<ClipRow>>,
+    /// What `clips` was last built from: history generation, search query,
+    /// and when (so the "2m ago" labels move on).
+    clips_built: Rc<RefCell<Option<(u64, String, Instant)>>>,
     tabs: Rc<slint::VecModel<TabItem>>,
 }
 
@@ -115,7 +118,7 @@ fn main() {
     window.set_tabs(models.tabs.clone().into());
     window.set_volume_sessions(models.volume_sessions.clone().into());
     window.set_hidden_sessions(models.hidden_sessions.clone().into());
-    window.set_clipboard_recent(models.clips.clone().into());
+    window.set_clips(models.clips.clone().into());
     refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
 
     let last_tray_rect: Rc<Cell<Option<mullion_core::panel_position::ScreenRect>>> =
@@ -126,7 +129,6 @@ fn main() {
     // user wants it open again". See `should_reopen_after_dismiss`.
     let last_auto_dismiss: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
     let settings_window = Rc::new(RefCell::new(None::<SettingsWindow>));
-    let clipboard_window = Rc::new(RefCell::new(None::<ClipboardHistoryWindow>));
 
     {
         let registry = registry.clone();
@@ -134,7 +136,6 @@ fn main() {
         let window_weak = window.as_weak();
         let models = models.clone();
         let settings_window = settings_window.clone();
-        let clipboard_window = clipboard_window.clone();
         window.on_open_settings(move || {
             open_settings_window(
                 &registry,
@@ -142,7 +143,6 @@ fn main() {
                 &window_weak,
                 &models,
                 &settings_window,
-                &clipboard_window,
             );
         });
     }
@@ -192,23 +192,58 @@ fn main() {
 
     {
         let registry = registry.clone();
-        let settings = settings.clone();
-        let clipboard_window = clipboard_window.clone();
-        window.on_open_clipboard_history(move || {
-            open_clipboard_window(&registry, &settings.borrow(), &clipboard_window);
+        let window_weak = window.as_weak();
+        window.on_copy_clip(move |id| {
+            let Ok(entry) = id.parse::<u64>() else { return };
+            if let Some(clipboard) = registry
+                .borrow()
+                .get_as::<clipboard::Clipboard>("clipboard")
+            {
+                if let Err(e) = clipboard.copy_entry(entry) {
+                    mullion_module_api::diagnostics::log(&format!("clipboard: {e}"));
+                    return;
+                }
+            }
+            let Some(window) = window_weak.upgrade() else { return };
+            window.set_copied_id(id.clone());
+            let window_weak = window_weak.clone();
+            slint::Timer::single_shot(Duration::from_millis(1200), move || {
+                if let Some(window) = window_weak.upgrade() {
+                    if window.get_copied_id() == id {
+                        window.set_copied_id("".into());
+                    }
+                }
+            });
         });
     }
 
     {
         let registry = registry.clone();
-        window.on_copy_clip(move |text| {
+        let models = models.clone();
+        let window_weak = window.as_weak();
+        window.on_clip_query_edited(move || {
+            if let Some(window) = window_weak.upgrade() {
+                refresh_clips(&window, &models, &registry.borrow());
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        let models = models.clone();
+        let window_weak = window.as_weak();
+        window.on_clear_clips(move || {
             if let Some(clipboard) = registry
                 .borrow()
                 .get_as::<clipboard::Clipboard>("clipboard")
             {
-                if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
-                    mullion_module_api::diagnostics::log(&format!("clipboard: {e}"));
-                }
+                clipboard.clear_history();
+            }
+            // The listener clears on its own thread; empty the rows now so
+            // the click lands at once.
+            models.clips.set_vec(Vec::new());
+            if let Some(window) = window_weak.upgrade() {
+                window.set_clipboard_count(0);
             }
         });
     }
@@ -283,7 +318,6 @@ fn main() {
         let registry = registry.clone();
         let settings = settings.clone();
         let settings_window = settings_window.clone();
-        let clipboard_window = clipboard_window.clone();
         let models = models.clone();
         let last_tray_rect = last_tray_rect.clone();
         let last_auto_dismiss = last_auto_dismiss.clone();
@@ -311,7 +345,6 @@ fn main() {
                             &window_weak,
                             &models,
                             &settings_window,
-                            &clipboard_window,
                         );
                     }
                 }
@@ -355,7 +388,6 @@ fn main() {
         let window_weak = window.as_weak();
         let registry = registry.clone();
         let settings = settings.clone();
-        let clipboard_window = clipboard_window.clone();
         let tray = tray.clone();
         let models = models.clone();
         panel_timer.start(
@@ -364,16 +396,13 @@ fn main() {
             move || {
                 // Only while the panel is actually on screen - it spends
                 // most of the app's life hidden, and a refresh means COM
-                // audio-session enumeration, a clipboard history clone and
+                // audio-session enumeration, clipboard rows and
                 // fresh models nobody can see. `position_and_show` does one
                 // refresh as the panel opens, so it never shows stale data.
                 if let Some(window) = window_weak.upgrade() {
                     if window.window().is_visible() {
                         refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
                     }
-                }
-                if let Some(clipboard_window) = clipboard_window.borrow().as_ref() {
-                    refresh_clipboard_window(clipboard_window, &registry.borrow());
                 }
                 let stats = registry
                     .borrow()
@@ -539,8 +568,7 @@ fn rgb_color(rgb: u32) -> slint::Color {
     slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
-/// Puts the glass backdrop on a framed window (Settings, clipboard
-/// history) after it is shown; returns whether its Slint background should
+/// Puts the glass backdrop on a framed window (Settings) after it is shown; returns whether its Slint background should
 /// be the translucent tint.
 fn frost(window: &slint::Window) -> bool {
     window_hwnd(window).is_some_and(mullion_core::glass::apply)
@@ -654,7 +682,7 @@ fn toggle_panel(
 }
 
 /// Whether the window the user is currently working in belongs to this
-/// process. Settings, the volume mixer and clipboard history are separate
+/// process. Settings and the volume mixer are separate
 /// windows of this same app that the panel itself opens, so comparing
 /// against the panel's exact HWND would dismiss the panel the moment one
 /// of them takes focus.
@@ -702,7 +730,6 @@ fn open_settings_window(
     main_window_weak: &slint::Weak<MainWindow>,
     models: &DashboardModels,
     slot: &Rc<RefCell<Option<SettingsWindow>>>,
-    clipboard_slot: &Rc<RefCell<Option<ClipboardHistoryWindow>>>,
 ) {
     let mut slot_ref = slot.borrow_mut();
     if let Some(existing) = slot_ref.as_ref() {
@@ -784,7 +811,6 @@ fn open_settings_window(
         let registry = registry.clone();
         let main_window_weak = main_window_weak.clone();
         let slot = slot.clone();
-        let clipboard_slot = clipboard_slot.clone();
         settings_window.on_pick_accent(move |id| {
             settings.borrow_mut().appearance.accent = id.to_string();
             let settings = settings.borrow();
@@ -793,9 +819,6 @@ fn open_settings_window(
             }
             if let Some(main_window) = main_window_weak.upgrade() {
                 push_accent(main_window.global::<Theme>(), &settings);
-            }
-            if let Some(clipboard_window) = clipboard_slot.borrow().as_ref() {
-                push_accent(clipboard_window.global::<Theme>(), &settings);
             }
             if let Some(settings_window) = slot.borrow().as_ref() {
                 push_accent(settings_window.global::<Theme>(), &settings);
@@ -830,80 +853,58 @@ fn open_settings_window(
     *slot_ref = Some(settings_window);
 }
 
-/// Shows the clipboard history panel, creating it on first use - same
-/// reuse-the-existing-window pattern as `open_settings_window`. Entries are
-/// read-only text with no in-progress typing to protect, so a full model
-/// replace on every refresh is fine here.
-fn open_clipboard_window(
-    registry: &Rc<RefCell<ModuleRegistry>>,
-    settings: &Settings,
-    slot: &Rc<RefCell<Option<ClipboardHistoryWindow>>>,
-) {
-    let mut slot_ref = slot.borrow_mut();
-    if let Some(existing) = slot_ref.as_ref() {
-        refresh_clipboard_window(existing, &registry.borrow());
-        push_accent(existing.global::<Theme>(), settings);
-        let _ = existing.show();
-        frost_when_shown(existing, false, ClipboardHistoryWindow::set_glass);
-        return;
-    }
-
-    let clipboard_window =
-        ClipboardHistoryWindow::new().expect("failed to create clipboard history window");
-    push_accent(clipboard_window.global::<Theme>(), settings);
-    refresh_clipboard_window(&clipboard_window, &registry.borrow());
-
-    {
-        let registry = registry.clone();
-        clipboard_window.on_copy_entry(move |text| {
-            if let Some(clipboard) = registry
-                .borrow()
-                .get_as::<clipboard::Clipboard>("clipboard")
-            {
-                if let Err(e) = clipboard.copy_to_clipboard(text.as_str()) {
-                    mullion_module_api::diagnostics::log(&format!("clipboard: {e}"));
-                }
-            }
-        });
-    }
-
-    {
-        let registry = registry.clone();
-        let slot = slot.clone();
-        clipboard_window.on_clear_history(move || {
-            if let Some(clipboard) = registry
-                .borrow()
-                .get_as::<clipboard::Clipboard>("clipboard")
-            {
-                clipboard.clear_history();
-            }
-            if let Some(clipboard_window) = slot.borrow().as_ref() {
-                refresh_clipboard_window(clipboard_window, &registry.borrow());
-            }
-        });
-    }
-
-    let _ = clipboard_window.show();
-    frost_when_shown(&clipboard_window, false, ClipboardHistoryWindow::set_glass);
-    *slot_ref = Some(clipboard_window);
-}
-
-fn refresh_clipboard_window(window: &ClipboardHistoryWindow, registry: &ModuleRegistry) {
-    let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") else {
-        return;
-    };
+/// Rebuilds the Clipboard tab's rows when the history changed, the search
+/// changed, or 30 s passed (so "2m ago" moves on); otherwise does nothing,
+/// which keeps a twice-a-second refresh cheap.
+fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &ModuleRegistry) {
     if !registry.is_running("clipboard") {
         return;
     }
-    let rows: Vec<ClipboardEntryRow> = clipboard
-        .history_snapshot()
+    let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") else {
+        return;
+    };
+    let generation = clipboard.generation();
+    let query = window.get_clip_query().to_string();
+    let fresh = models.clips_built.borrow().as_ref().is_some_and(|(g, q, at)| {
+        *g == generation && *q == query && at.elapsed() < Duration::from_secs(30)
+    });
+    if fresh {
+        return;
+    }
+    *models.clips_built.borrow_mut() = Some((generation, query.clone(), Instant::now()));
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    window.set_clipboard_count(clipboard.search("").len() as i32);
+    let rows: Vec<ClipRow> = clipboard
+        .search(&query)
         .into_iter()
-        .map(|text| ClipboardEntryRow {
-            display_text: clipboard::display_text(&text, 3000).into(),
-            full_text: text.into(),
+        .map(|e| ClipRow {
+            id: e.id.to_string().into(),
+            is_image: e.text.is_none(),
+            text: e.text.as_deref().map(|t| clipboard::preview(t, 160)).unwrap_or_default().into(),
+            thumb: e.thumb.as_deref().and_then(|p| slint::Image::load_from_path(p).ok()).unwrap_or_default(),
+            size: if e.text.is_none() { format!("{}\u{d7}{}", e.width, e.height) } else { String::new() }.into(),
+            age: clipboard::relative_time(now, e.copied_at).into(),
         })
         .collect();
-    window.set_entries(Rc::new(slint::VecModel::from(rows)).into());
+    sync_ordered_rows(&models.clips, rows, |r| r.id.clone());
+}
+
+/// Like `sync_rows`, but the model ends in `new_rows`' order: in place
+/// while the keys line up (so the cards under the pointer stay put), a
+/// full replace when a row moved or arrived.
+fn sync_ordered_rows<T, K>(model: &slint::VecModel<T>, new_rows: Vec<T>, key: impl Fn(&T) -> K)
+where
+    T: Clone + PartialEq + 'static,
+    K: PartialEq,
+{
+    if model.iter().map(|r| key(&r)).eq(new_rows.iter().map(&key)) {
+        sync_rows(model, new_rows, key);
+    } else {
+        model.set_vec(new_rows);
+    }
 }
 
 /// Reconciles `model` to `new_rows` using row-level updates
@@ -1220,25 +1221,7 @@ fn refresh_dashboard(
         }
     }
 
-    if registry.is_running("clipboard") {
-        if let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") {
-            let history = clipboard.history_snapshot();
-            window.set_clipboard_count(history.len() as i32);
-            let recent: Vec<ClipboardEntryRow> = history
-                .iter()
-                .take(5)
-                .map(|text| ClipboardEntryRow {
-                    display_text: clipboard::preview(text, 80).into(),
-                    full_text: text.as_str().into(),
-                })
-                .collect();
-            // Replaced only on change: twice a second would otherwise
-            // rebuild the cards under the pointer.
-            if models.clips.iter().ne(recent.iter().cloned()) {
-                models.clips.set_vec(recent);
-            }
-        }
-    }
+    refresh_clips(window, models, registry);
 
     if registry.is_running("wsl_monitor") {
         if let Some(monitor) = registry.get_as::<wsl_monitor::WslMonitor>("wsl_monitor") {
@@ -1361,6 +1344,20 @@ fn description(id: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordered_sync_puts_a_new_row_first() {
+        let model = slint::VecModel::from(vec![2, 1]);
+        sync_ordered_rows(&model, vec![3, 2, 1], |r| *r);
+        assert_eq!(model.iter().collect::<Vec<_>>(), [3, 2, 1]);
+    }
+
+    #[test]
+    fn ordered_sync_moves_a_promoted_row_to_the_top() {
+        let model = slint::VecModel::from(vec![3, 2, 1]);
+        sync_ordered_rows(&model, vec![1, 3, 2], |r| *r);
+        assert_eq!(model.iter().collect::<Vec<_>>(), [1, 3, 2]);
+    }
 
     #[test]
     fn accent_rows_list_windows_first_and_mark_the_choice() {

@@ -319,11 +319,6 @@ fn text_bytes(text: &str) -> Vec<u8> {
     text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect()
 }
 
-/// Puts plain text on the clipboard. The listener records it as a copy.
-pub fn set_clipboard_text(text: &str) -> Result<(), ModuleError> {
-    unsafe { put_on_clipboard(&[(CF_UNICODETEXT.0 as u32, &text_bytes(text))]) }
-}
-
 /// Puts an image on the clipboard as `CF_DIB` and `PNG`, so terminals,
 /// browsers and Office all take it. The listener records it as a copy.
 pub fn set_image(image: &image::RgbaImage) -> Result<(), ModuleError> {
