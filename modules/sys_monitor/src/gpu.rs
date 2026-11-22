@@ -1,9 +1,10 @@
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use nvml_wrapper::Nvml;
 
-/// GPU utilization + temperature via NVML. NVIDIA-only - there's no
-/// vendor-neutral public Windows API for either metric, and AMD's
-/// equivalent (ADL) has no polished Rust binding. Every method here is
+/// GPU temperature (and utilization, as a fallback for PDH's GPU Engine
+/// counters) via NVML. NVIDIA-only - there's no vendor-neutral public
+/// Windows API for temperature, and AMD's equivalent (ADL) has no polished
+/// Rust binding. Every method here is
 /// best-effort: a missing/incompatible driver or a non-NVIDIA GPU just
 /// means no GPU stats, never a module startup failure.
 pub struct GpuSource {

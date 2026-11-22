@@ -38,6 +38,7 @@ struct Counters {
     disk_write: Option<PDH_HCOUNTER>,
     net_down: Vec<PDH_HCOUNTER>,
     net_up: Vec<PDH_HCOUNTER>,
+    gpu_3d: Option<PDH_HCOUNTER>,
 }
 
 impl Counters {
@@ -65,9 +66,14 @@ impl Counters {
         let net_down = query.add_wildcard("\\Network Interface(*)\\Bytes Received/sec", physical);
         let net_up = query.add_wildcard("\\Network Interface(*)\\Bytes Sent/sec", physical);
 
+        // Vendor-neutral (AMD/Intel/NVIDIA) and what Task Manager shows.
+        // Absent before Windows 10 1709, where NVML is the only source left.
+        let gpu_3d = query.add("\\GPU Engine(*engtype_3D)\\Utilization Percentage");
+
         Ok(Self {
             query,
             cpu,
+            gpu_3d,
             disk_read,
             disk_write,
             net_down,
@@ -94,6 +100,12 @@ impl Counters {
         };
 
         (cpu_percent, disk, network)
+    }
+
+    /// Reads values from the last `sample()`'s collect.
+    unsafe fn gpu_percent(&self) -> Option<f32> {
+        self.gpu_3d
+            .map(|c| crate::stats::busiest_adapter_percent(&self.query.array(c)))
     }
 }
 
@@ -146,15 +158,15 @@ unsafe fn run(
                 let (ram_used_bytes, ram_total_bytes, ram_percent) =
                     read_ram().unwrap_or((0, 0, 0.0));
 
-                let gpu = gpu_source
-                    .as_ref()
-                    .and_then(GpuSource::sample)
-                    .map(|(percent, temp_c)| GpuStats {
-                        available: true,
-                        percent,
-                        temp_c,
-                    })
-                    .unwrap_or_default();
+                // PDH for load on any vendor; NVML only adds temperature
+                // (0 = unknown) and stands in for load where PDH lacks it.
+                let nvml = gpu_source.as_ref().and_then(GpuSource::sample);
+                let pdh_percent = counters.gpu_percent();
+                let gpu = GpuStats {
+                    available: pdh_percent.is_some() || nvml.is_some(),
+                    percent: pdh_percent.or(nvml.map(|(percent, _)| percent)).unwrap_or(0.0),
+                    temp_c: nvml.map(|(_, temp_c)| temp_c).unwrap_or(0.0),
+                };
 
                 #[cfg(debug_assertions)]
                 {
@@ -252,4 +264,30 @@ unsafe fn read_disk_capacity() -> (u64, u64) {
         return (0, 0);
     }
     (total_bytes.saturating_sub(total_free_bytes), total_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs against the real PDH of the machine running the tests (WSL
+    /// interop runs the Windows test binary natively).
+    #[test]
+    fn counters_open_and_read_on_this_machine() {
+        unsafe {
+            let counters = Counters::open().unwrap();
+            // Rate counters need two collects before they read non-zero.
+            counters.sample();
+            std::thread::sleep(Duration::from_millis(500));
+            let (cpu, _, network) = counters.sample();
+            let gpu = counters.gpu_percent();
+            let instances = counters.gpu_3d.map(|c| counters.query.array(c).len());
+            eprintln!(
+                "cpu {cpu:.1}% gpu {gpu:?} over {instances:?} instances, net down {:.0} B/s",
+                network.down_bytes_per_sec
+            );
+            assert!((0.0..=100.0).contains(&cpu));
+            assert!(gpu.is_none_or(|p| (0.0..=100.0).contains(&p)));
+        }
+    }
 }

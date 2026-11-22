@@ -57,9 +57,52 @@ pub fn is_physical_adapter(counter_path: &str) -> bool {
     !VIRTUAL.iter().any(|marker| path.contains(marker))
 }
 
+/// GPU load from `\GPU Engine(*engtype_3D)\Utilization Percentage`
+/// instances, the vendor-neutral source Task Manager uses. Instances are
+/// per process; the adapter's load is their sum, and with an iGPU plus a
+/// dGPU the figure shown is the busier adapter's (keyed by its `luid_..`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn busiest_adapter_percent<S: AsRef<str>>(instances: &[(S, f64)]) -> f32 {
+    let mut per_adapter: Vec<(&str, f64)> = Vec::new();
+    for (name, value) in instances {
+        let name = name.as_ref();
+        let adapter = name
+            .find("luid_")
+            .map(|start| {
+                let rest = &name[start..];
+                &rest[..rest.find("_phys").unwrap_or(rest.len())]
+            })
+            .unwrap_or(name);
+        match per_adapter.iter_mut().find(|(id, _)| *id == adapter) {
+            Some((_, total)) => *total += value,
+            None => per_adapter.push((adapter, *value)),
+        }
+    }
+    let busiest = per_adapter.iter().map(|(_, total)| *total).fold(0.0, f64::max);
+    clamp_percent(busiest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_percent_is_the_busiest_adapters_3d_load() {
+        // One "GPU Engine" instance per process per engine; Task Manager's
+        // figure is the sum across processes on one adapter. An iGPU and a
+        // dGPU are separate adapters (luids), not one 120% GPU.
+        let instances = [
+            ("pid_100_luid_0x00000000_0x0000D1A2_phys_0_eng_0_engtype_3D", 30.0),
+            ("pid_200_luid_0x00000000_0x0000D1A2_phys_0_eng_0_engtype_3D", 25.0),
+            ("pid_300_luid_0x00000000_0x0000E9F0_phys_0_eng_0_engtype_3D", 40.0),
+        ];
+        assert_eq!(busiest_adapter_percent(&instances), 55.0);
+        assert_eq!(busiest_adapter_percent::<&str>(&[]), 0.0);
+        assert_eq!(
+            busiest_adapter_percent(&[("pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 180.0)]),
+            100.0
+        );
+    }
 
     #[test]
     fn counts_physical_adapters_only() {

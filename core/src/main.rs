@@ -918,10 +918,14 @@ fn build_tray_tooltip(stats: Option<&sys_monitor::SystemStats>, enabled: &[Strin
                     stats.ram_used_bytes as f64 / GIB,
                     stats.ram_total_bytes as f64 / GIB
                 )),
-                "gpu" if stats.gpu.available => lines.push(format!(
+                // temp_c is 0 where no sensor is readable (non-NVIDIA).
+                "gpu" if stats.gpu.available && stats.gpu.temp_c > 0.0 => lines.push(format!(
                     "GPU  {:.0}%  {:.0}\u{b0}C",
                     stats.gpu.percent, stats.gpu.temp_c
                 )),
+                "gpu" if stats.gpu.available => {
+                    lines.push(format!("GPU  {:.0}%", stats.gpu.percent))
+                }
                 "net" => lines.push(format!(
                     "Net  \u{2193}{:.0} KB/s  \u{2191}{:.0} KB/s",
                     stats.network.down_bytes_per_sec / KIB,

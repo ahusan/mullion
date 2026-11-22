@@ -312,7 +312,7 @@ export component MainWindow inherits Window {
                     }
 
                     Text {
-                        text: system-stats.gpu-available ? "GPU  " + Math.round(system-stats.gpu-percent) + "%  " + Math.round(system-stats.gpu-temp-c) + "\u{b0}C" : "GPU  not available";
+                        text: system-stats.gpu-available ? "GPU  " + Math.round(system-stats.gpu-percent) + "%" + (system-stats.gpu-temp-c > 0 ? "  " + Math.round(system-stats.gpu-temp-c) + "\u{b0}C" : "") : "GPU  not available";
                         color: system-stats.gpu-available ? #e0e0e0 : #666666;
                     }
 

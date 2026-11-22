@@ -2,8 +2,9 @@ use mullion_module_api::ModuleError;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::System::Performance::{
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhExpandWildCardPathW,
-    PdhGetFormattedCounterValue, PdhOpenQueryW, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE,
-    PDH_HCOUNTER, PDH_HQUERY,
+    PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhOpenQueryW,
+    PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    PDH_MORE_DATA,
 };
 
 /// One PDH query holding every counter this module samples (CPU, disk,
@@ -65,6 +66,45 @@ impl PdhQuery {
             return 0.0;
         }
         value.Anonymous.doubleValue
+    }
+
+    /// Every instance of a counter added with a wildcard path, as (instance
+    /// name, value). Unlike `add_wildcard`, PDH re-expands the wildcard on
+    /// each collect, so instances that appear later (new processes, for
+    /// per-process counters) are included. Empty on any failure, including
+    /// the instance list growing between the size probe and the read.
+    pub unsafe fn array(&self, counter: PDH_HCOUNTER) -> Vec<(String, f64)> {
+        let mut size = 0u32;
+        let mut count = 0u32;
+        let status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+        if status != PDH_MORE_DATA {
+            return Vec::new();
+        }
+        let item_size = std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        // The buffer also holds the name strings after the items, so it is
+        // sized in bytes - allocated as items to keep them aligned.
+        let mut buffer = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); (size as usize).div_ceil(item_size)];
+        let status = PdhGetFormattedCounterArrayW(
+            counter,
+            PDH_FMT_DOUBLE,
+            &mut size,
+            &mut count,
+            Some(buffer.as_mut_ptr()),
+        );
+        if status != 0 {
+            return Vec::new();
+        }
+        buffer[..count as usize]
+            .iter()
+            // 0 = PDH_CSTATUS_VALID_DATA, 1 = PDH_CSTATUS_NEW_DATA.
+            .filter(|item| item.FmtValue.CStatus <= 1)
+            .map(|item| {
+                (
+                    item.szName.to_string().unwrap_or_default(),
+                    item.FmtValue.Anonymous.doubleValue,
+                )
+            })
+            .collect()
     }
 
     pub unsafe fn sum(&self, counters: &[PDH_HCOUNTER]) -> f64 {
