@@ -119,9 +119,12 @@ fn main() {
     // After the main icon, so the readouts sit beside it. Left-clicking one
     // opens the panel like the main icon: the click handler below doesn't
     // check which icon sent it.
-    let mut taskbar_icons = mullion_core::taskbar_readout::Icons::new();
+    let taskbar_icons = mullion_core::taskbar_readout::Icons::new();
 
+    select_backend();
     let window = MainWindow::new().expect("failed to create main window");
+    let hover = Rc::new(RefCell::new(Hover::new()));
+    let taskbar_icons = Rc::new(RefCell::new(taskbar_icons));
     let models = DashboardModels::default();
     window.set_displays(models.displays.clone().into());
     window.set_tabs(models.tabs.clone().into());
@@ -340,6 +343,10 @@ fn main() {
         let models = models.clone();
         let last_tray_rect = last_tray_rect.clone();
         let last_auto_dismiss = last_auto_dismiss.clone();
+        let hover = hover.clone();
+        let tray = tray.clone();
+        let taskbar_icons = taskbar_icons.clone();
+        let mut tips_hidden = false;
         tray_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(200),
@@ -369,6 +376,14 @@ fn main() {
                 }
 
                 while let Ok(event) = tray_icon::TrayIconEvent::receiver().try_recv() {
+                    match &event {
+                        tray_icon::TrayIconEvent::Enter { id, rect, .. } => {
+                            hover.borrow_mut().enter(id.clone(), to_screen_rect(*rect));
+                        }
+                        tray_icon::TrayIconEvent::Leave { id, .. } => hover.borrow_mut().leave(id),
+                        tray_icon::TrayIconEvent::Click { .. } => hover.borrow_mut().dismiss(),
+                        _ => {}
+                    }
                     if let tray_icon::TrayIconEvent::Click {
                         rect,
                         button: tray_icon::MouseButton::Left,
@@ -394,6 +409,20 @@ fn main() {
                         }
                     }
                 }
+
+                // The card replaces the plain tooltip, so blank the tooltips
+                // while the mouse is over an icon or Windows draws both. They
+                // keep their text otherwise: it's what screen readers announce.
+                let hovering = hover.borrow().hovering();
+                if hovering != tips_hidden {
+                    tips_hidden = hovering;
+                    taskbar_icons.borrow_mut().set_tips(!hovering);
+                    if hovering {
+                        let _ = tray.tray_icon.set_tooltip(None::<&str>);
+                    }
+                }
+                let panel_open = window_weak.upgrade().is_some_and(|w| w.window().is_visible());
+                hover.borrow_mut().tick(panel_open, &registry.borrow(), &settings.borrow());
             },
         );
     }
@@ -409,6 +438,8 @@ fn main() {
         let settings = settings.clone();
         let tray = tray.clone();
         let models = models.clone();
+        let hover = hover.clone();
+        let taskbar_icons = taskbar_icons.clone();
         panel_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(500),
@@ -424,14 +455,13 @@ fn main() {
                     }
                 }
                 let monitor_on = registry.borrow().is_running("sys_monitor");
-                let stats = registry
-                    .borrow()
-                    .get_as::<sys_monitor::SysMonitor>("sys_monitor")
-                    .filter(|_| monitor_on)
-                    .and_then(|m| m.current());
-                let tooltip = build_tray_tooltip(stats.as_ref(), &settings.borrow().tray_readouts);
-                let _ = tray.tray_icon.set_tooltip(Some(tooltip));
-                taskbar_icons.update(&settings.borrow().taskbar_readouts, monitor_on, stats.as_ref());
+                let stats = current_stats(&registry.borrow());
+                if !hover.borrow().hovering() {
+                    let tooltip = build_tray_tooltip(stats.as_ref(), &settings.borrow().tray_readouts);
+                    let _ = tray.tray_icon.set_tooltip(Some(tooltip));
+                }
+                taskbar_icons.borrow_mut().update(&settings.borrow().taskbar_readouts, monitor_on, stats.as_ref());
+                hover.borrow().update(&registry.borrow(), &settings.borrow());
             },
         );
     }
@@ -1084,6 +1114,242 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
     window.set_taskbar_readouts(Rc::new(slint::VecModel::from(taskbar)).into());
 }
 
+thread_local! {
+    /// True only while the hover card is being constructed, so the backend
+    /// hook below changes that one window and no other.
+    static CREATING_HOVER_CARD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Selects Slint's winit backend explicitly, for its window-attributes
+/// hook: the hover card is created inactive (so even its first show leaves
+/// the user's app focused) and without a taskbar button.
+fn select_backend() {
+    use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+    let selected = slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attributes| {
+            if CREATING_HOVER_CARD.get() {
+                attributes.with_active(false).with_skip_taskbar(true)
+            } else {
+                attributes
+            }
+        })
+        .select();
+    if let Err(e) = selected {
+        mullion_module_api::diagnostics::log(&format!("backend: {e}"));
+    }
+}
+
+/// How long the mouse rests on a tray icon before the card appears - about
+/// Windows' own tooltip delay, so sweeping across the tray doesn't flash it.
+const HOVER_DELAY: Duration = Duration::from_millis(350);
+
+/// The hover card that replaces the tray icons' plain tooltip, and where the
+/// mouse is. Slint shows the card once, to create its window; after that
+/// it is shown and hidden with Win32 calls, because Slint's own `show()`
+/// activates the window and would pull focus from the app being used.
+struct Hover {
+    card: HoverCard,
+    /// The hovered icon, its bounds, and when the mouse got there.
+    over: Option<(tray_icon::TrayIconId, mullion_core::panel_position::ScreenRect, Instant)>,
+    shown: bool,
+    created: bool,
+}
+
+impl Hover {
+    fn new() -> Self {
+        CREATING_HOVER_CARD.set(true);
+        let card = HoverCard::new().expect("failed to create hover card");
+        CREATING_HOVER_CARD.set(false);
+        Self { card, over: None, shown: false, created: false }
+    }
+
+    fn enter(&mut self, id: tray_icon::TrayIconId, rect: mullion_core::panel_position::ScreenRect) {
+        // Moving straight onto the next icon: start over there.
+        self.hide();
+        self.over = Some((id, rect, Instant::now()));
+    }
+
+    /// Windows can report entering the next icon before leaving this one,
+    /// so a leave only counts for the icon the card belongs to.
+    fn leave(&mut self, id: &tray_icon::TrayIconId) {
+        if self.over.as_ref().is_some_and(|(over, ..)| over == id) {
+            self.over = None;
+            self.hide();
+        }
+    }
+
+    /// A click opens the panel or the menu: no card until the next hover.
+    fn dismiss(&mut self) {
+        self.over = None;
+        self.hide();
+    }
+
+    fn hovering(&self) -> bool {
+        self.over.is_some()
+    }
+
+    fn hide(&mut self) {
+        if self.shown {
+            if let Some(hwnd) = window_hwnd(self.card.window()) {
+                use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+            }
+            self.shown = false;
+        }
+    }
+
+    /// Shows the card once the mouse has rested for `HOVER_DELAY`, unless
+    /// the panel is open - it already shows all of this and more.
+    fn tick(&mut self, panel_open: bool, registry: &ModuleRegistry, settings: &Settings) {
+        let Some((_, rect, since)) = self.over.clone() else { return };
+        if self.shown || panel_open || since.elapsed() < HOVER_DELAY {
+            return;
+        }
+        push_accent(self.card.global::<Theme>(), settings);
+        self.refresh(registry, settings);
+        self.place(rect);
+
+        let handle = self.card.window();
+        if !self.created {
+            let _ = handle.show(); // inactive: see `select_backend`
+            frost_when_shown(&self.card, true, HoverCard::set_glass);
+            self.created = true;
+        } else if let Some(hwnd) = window_hwnd(handle) {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+            };
+            // Topmost again on every show, or the taskbar - topmost too -
+            // can end up over it.
+            let _ = unsafe {
+                SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                )
+            };
+        }
+        self.shown = true;
+    }
+
+    /// Sizes the card to its rows and sits it above the icon at `rect`.
+    fn place(&self, rect: mullion_core::panel_position::ScreenRect) {
+        let handle = self.card.window();
+        let width = self.card.get_card_width();
+        let height = self.card.get_content_height();
+        handle.set_size(slint::LogicalSize::new(width, height));
+        let scale = handle.scale_factor() as f64;
+        let size = mullion_core::panel_position::ScreenSize {
+            width: width as f64 * scale,
+            height: height as f64 * scale,
+        };
+        let position = mullion_core::panel_position::compute_panel_position(rect, size, primary_screen_size());
+        handle.set_position(slint::PhysicalPosition::new(position.x as i32, position.y as i32));
+    }
+
+    /// Live numbers while the card is up; the panel timer calls this. Re-
+    /// placed too, since rows can arrive (the first sample) or change.
+    fn update(&self, registry: &ModuleRegistry, settings: &Settings) {
+        if let (true, Some((_, rect, _))) = (self.shown, &self.over) {
+            self.refresh(registry, settings);
+            self.place(*rect);
+        }
+    }
+
+    fn refresh(&self, registry: &ModuleRegistry, settings: &Settings) {
+        let monitor_on = registry.is_running("sys_monitor");
+        let stats = current_stats(registry);
+        let rows = hover_rows(stats.as_ref(), &settings.tray_readouts);
+        let note = if !monitor_on {
+            "Turn on System Monitor in Settings to see live stats here."
+        } else if stats.is_none() {
+            "Measuring\u{2026}"
+        } else if rows.is_empty() {
+            "Choose what shows here under Settings \u{2192} Hover card."
+        } else {
+            ""
+        };
+        self.card.set_note(note.into());
+        self.card.set_rows(Rc::new(slint::VecModel::from(rows)).into());
+    }
+}
+
+/// The latest System Monitor sample, or `None` while it's off or hasn't
+/// sampled yet.
+fn current_stats(registry: &ModuleRegistry) -> Option<sys_monitor::SystemStats> {
+    registry
+        .get_as::<sys_monitor::SysMonitor>("sys_monitor")
+        .filter(|_| registry.is_running("sys_monitor"))
+        .and_then(|m| m.current())
+}
+
+/// The hover card's rows, for whichever stats Settings enables, in the
+/// order they were enabled. A GPU with no load reading has no row.
+fn hover_rows(stats: Option<&sys_monitor::SystemStats>, enabled: &[String]) -> Vec<HoverRow> {
+    use mullion_core::format::{format_ghz, format_rate};
+    let Some(stats) = stats else { return Vec::new() };
+    let row = |label: &str, value: String, detail: String, fraction: f32| HoverRow {
+        label: label.into(),
+        value: value.into(),
+        detail: detail.into(),
+        fraction,
+    };
+    let rate = |bytes: f64| {
+        let (value, unit) = format_rate(bytes);
+        format!("{value} {unit}")
+    };
+    enabled
+        .iter()
+        .filter_map(|key| match key.as_str() {
+            "cpu" => Some(row(
+                "CPU",
+                format!("{:.0}%", stats.cpu_percent),
+                format_ghz(stats.cpu_mhz),
+                stats.cpu_percent / 100.0,
+            )),
+            "ram" => Some(row(
+                "Memory",
+                format!("{:.0}%", stats.ram_percent),
+                format!(
+                    "{:.1} / {:.1} GB",
+                    stats.ram_used_bytes as f64 / GIB,
+                    stats.ram_total_bytes as f64 / GIB
+                ),
+                stats.ram_percent / 100.0,
+            )),
+            "gpu" if stats.gpu.available => Some(row(
+                "GPU",
+                format!("{:.0}%", stats.gpu.percent),
+                stats.gpu.detail(),
+                stats.gpu.percent / 100.0,
+            )),
+            "net" => Some(row(
+                "Network",
+                format!("\u{2193} {}", rate(stats.network.down_bytes_per_sec)),
+                format!("\u{2191} {}", rate(stats.network.up_bytes_per_sec)),
+                -1.0,
+            )),
+            "disk" if stats.disk.total_bytes > 0 => Some(row(
+                "Disk",
+                format!(
+                    "{:.0}%",
+                    stats.disk.used_bytes as f64 / stats.disk.total_bytes as f64 * 100.0
+                ),
+                format!(
+                    "{:.0} / {:.0} GB",
+                    stats.disk.used_bytes as f64 / GIB,
+                    stats.disk.total_bytes as f64 / GIB
+                ),
+                (stats.disk.used_bytes as f64 / stats.disk.total_bytes as f64) as f32,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Builds the tray icon's hover tooltip from whichever stats the user
 /// enabled in Settings. `None` stats (sys_monitor disabled or hasn't
 /// sampled yet) just gets the app name. Windows' own tray tooltip buffer
@@ -1426,6 +1692,21 @@ fn description(id: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_rows_follow_settings_and_skip_what_has_no_reading() {
+        let mut stats = sys_monitor::SystemStats { cpu_percent: 42.0, ..Default::default() };
+        stats.disk.used_bytes = 1;
+        stats.disk.total_bytes = 4;
+        let enabled: Vec<String> = ["net", "gpu", "cpu", "disk"].map(String::from).to_vec();
+        let rows = hover_rows(Some(&stats), &enabled);
+        let labels: Vec<_> = rows.iter().map(|r| r.label.to_string()).collect();
+        assert_eq!(labels, ["Network", "CPU", "Disk"], "settings order; no GPU load, no GPU row");
+        assert!(rows[0].fraction < 0.0, "network has no bar");
+        assert_eq!(rows[1].value, "42%");
+        assert_eq!(rows[2].fraction, 0.25);
+        assert!(hover_rows(None, &enabled).is_empty());
+    }
 
     #[test]
     fn a_cached_thumbnail_is_not_read_again() {

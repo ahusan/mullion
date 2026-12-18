@@ -1,0 +1,89 @@
+import { Theme } from "theme.slint";
+import { Bar } from "widgets.slint";
+
+// One stat in the hover card. `fraction` drives the bar under it; below 0
+// means the stat has no natural "full" (network) and shows no bar.
+export struct HoverRow {
+    label: string,
+    value: string,
+    detail: string,
+    fraction: float,
+}
+
+// The card that appears above Mullion's tray icons on hover, in place of
+// Windows' plain tooltip. Core shows and hides it without activating it,
+// so whatever app has focus keeps it.
+export component HoverCard inherits Window {
+    title: "Mullion";
+    default-font-family: "Segoe UI Variable Text";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    in property <bool> glass;
+    in property <[HoverRow]> rows;
+    // Shown instead of rows when there's nothing to measure yet.
+    in property <string> note;
+    // Read by core to size the window to its contents before showing it.
+    out property <length> card-width: 248px;
+    out property <length> content-height: content.preferred-height;
+
+    Rectangle {
+        background: glass ? Theme.glass-tint : Theme.solid-bg;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        clip: true;
+
+        content := VerticalLayout {
+            alignment: start;
+            padding: 12px;
+            spacing: 10px;
+
+            Text {
+                text: "Mullion";
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.ink-3;
+            }
+            if root.note != "": Text {
+                text: root.note;
+                font-size: 12px;
+                color: Theme.ink-2;
+                wrap: word-wrap;
+            }
+            for row in root.rows: VerticalLayout {
+                spacing: 5px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: row.label;
+                        font-size: 12px;
+                        color: Theme.ink-2;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: row.detail;
+                        font-size: 11px;
+                        color: Theme.ink-3;
+                        horizontal-stretch: 1;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: row.value;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        min-width: 40px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                if row.fraction >= 0: Bar {
+                    value: row.fraction;
+                }
+            }
+        }
+    }
+}

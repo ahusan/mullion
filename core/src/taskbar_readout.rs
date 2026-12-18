@@ -92,6 +92,8 @@ mod win32 {
     pub struct Icons {
         slots: Vec<Slot>,
         promote_until: Instant,
+        /// Off while Mullion's hover card is up, which replaces them.
+        tips: bool,
     }
 
     impl Default for Icons {
@@ -113,7 +115,7 @@ mod win32 {
                     Some(Slot { key, icon, visible: false, drawn: None })
                 })
                 .collect();
-            Self { slots, promote_until: Instant::now() + PROMOTE_WINDOW }
+            Self { slots, promote_until: Instant::now() + PROMOTE_WINDOW, tips: true }
         }
 
         /// Shows the enabled readouts with fresh numbers and hides the
@@ -136,12 +138,23 @@ mod win32 {
                 let now = (reading(slot.key, stats), light);
                 if slot.drawn.as_ref() != Some(&now) {
                     let _ = slot.icon.set_icon(Some(render(&now.0.text, light)));
-                    let _ = slot.icon.set_tooltip(Some(&now.0.tooltip));
+                    if self.tips {
+                        let _ = slot.icon.set_tooltip(Some(&now.0.tooltip));
+                    }
                     slot.drawn = Some(now);
                 }
             }
             if Instant::now() < self.promote_until {
                 promote();
+            }
+        }
+
+        /// Blanks the tooltips, or puts back the last reading's.
+        pub fn set_tips(&mut self, on: bool) {
+            self.tips = on;
+            for slot in &self.slots {
+                let tip = slot.drawn.as_ref().filter(|_| on).map(|(r, _)| r.tooltip.as_str());
+                let _ = slot.icon.set_tooltip(tip);
             }
         }
     }
