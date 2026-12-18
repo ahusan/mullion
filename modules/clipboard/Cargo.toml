@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 mullion-module-api = { path = "../../module-api" }
+mullion-hotkeys = { path = "../../hotkeys" }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.4"
 image = { version = "0.25", default-features = false, features = ["png"] }

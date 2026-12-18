@@ -47,6 +47,20 @@ pub fn compute_panel_position(
     ScreenPoint { x, y }
 }
 
+/// Where a popup opened at `point` (the mouse) goes: its top-left at the
+/// point, flipped to the left or above where it would run past `work` (the
+/// monitor's area minus the taskbar), then clamped inside it.
+pub fn place_at_point(point: ScreenPoint, size: ScreenSize, work: ScreenRect) -> ScreenPoint {
+    let right = work.x + work.width;
+    let bottom = work.y + work.height;
+    let x = if point.x + size.width > right { point.x - size.width } else { point.x };
+    let y = if point.y + size.height > bottom { point.y - size.height } else { point.y };
+    ScreenPoint {
+        x: clamp(x, work.x, right - size.width),
+        y: clamp(y, work.y, bottom - size.height),
+    }
+}
+
 /// Like `f64::clamp`, but returns `max` instead of panicking when `min >
 /// max` (happens when the panel is wider than the screen minus margins) -
 /// pinning to the smaller of the two bounds is the least-bad fallback.
@@ -105,6 +119,19 @@ mod tests {
 
     const SCREEN: ScreenSize = ScreenSize { width: 1920.0, height: 1080.0 };
     const PANEL: ScreenSize = ScreenSize { width: 360.0, height: 480.0 };
+
+    #[test]
+    fn a_popup_opens_at_the_point_and_flips_away_from_edges() {
+        let work = ScreenRect { x: 0.0, y: 0.0, width: 1920.0, height: 1040.0 };
+        let size = ScreenSize { width: 380.0, height: 420.0 };
+        let at = |x, y| place_at_point(ScreenPoint { x, y }, size, work);
+        assert_eq!(at(100.0, 100.0), ScreenPoint { x: 100.0, y: 100.0 });
+        // Near the bottom-right corner it opens up and to the left.
+        assert_eq!(at(1900.0, 1000.0), ScreenPoint { x: 1520.0, y: 580.0 });
+        // On a second monitor to the left (negative x) it stays on that one.
+        let left = ScreenRect { x: -1920.0, ..work };
+        assert_eq!(place_at_point(ScreenPoint { x: -10.0, y: 10.0 }, size, left).x, -390.0);
+    }
 
     #[test]
     fn centers_horizontally_on_the_tray_icon() {

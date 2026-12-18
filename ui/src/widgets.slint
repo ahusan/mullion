@@ -7,6 +7,17 @@ export struct TabItem {
     label: string,
 }
 
+// One clipboard history entry. `id` is the history id as text (Slint has
+// no 64-bit integers).
+export struct ClipRow {
+    id: string,
+    is-image: bool,
+    text: string,
+    thumb: image,
+    size: string,
+    age: string,
+}
+
 export component Card inherits Rectangle {
     in property <length> padding-x: 12px;
     in property <length> padding-y: 10px;

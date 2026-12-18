@@ -54,6 +54,7 @@ impl HotkeyBindings {
         ("window_snap.down", "Ctrl+Alt+Win+Down"),
         ("capture.screen", "Ctrl+Alt+Win+C"),
         ("switcher.next", "Ctrl+Alt+Win+Tab"),
+        ("clipboard.quick_paste", "Ctrl+Alt+Win+V"),
     ];
 
     /// The binding for `action`, or `None` if no such action exists.

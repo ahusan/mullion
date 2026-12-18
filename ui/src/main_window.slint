@@ -3,22 +3,13 @@ import { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow, AccentRow } from 
 export { SettingsWindow, ModuleRow, TrayReadoutRow, HotkeyRow, AccentRow }
 import { HoverCard, HoverRow } from "hover_card.slint";
 export { HoverCard, HoverRow }
+import { QuickPaste } from "quick_paste.slint";
+export { QuickPaste }
 import { Theme } from "theme.slint";
 export { Theme }
-import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline, Bar, Chip, TabStrip, TabItem, CardHeader, Metric, TextButton } from "widgets.slint";
-export { TabItem }
+import { Card, SectionLabel, ThickSlider, ThinSlider, IconButton, Sparkline, Bar, Chip, TabStrip, TabItem, CardHeader, Metric, TextButton, ClipRow } from "widgets.slint";
+export { TabItem, ClipRow }
 import { Icon } from "icons.slint";
-
-// One clipboard history entry. `id` is the history id as text (Slint has
-// no 64-bit integers).
-export struct ClipRow {
-    id: string,
-    is-image: bool,
-    text: string,
-    thumb: image,
-    size: string,
-    age: string,
-}
 
 // The Screenshots grid goes two to a row.
 export struct ShotPair {

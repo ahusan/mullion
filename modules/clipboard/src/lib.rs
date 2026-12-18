@@ -9,10 +9,14 @@ mod win32;
 
 pub use history::{is_private, is_spreadsheet_copy, preview, relative_time, ClipboardHistory, Entry, EntryKind};
 
+use mullion_hotkeys::{Binding, HotkeyHandle};
 use mullion_module_api::lock_or_recover;
 use mullion_module_api::{Module, ModuleError};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// What the quick-paste hotkey calls, on the hotkey thread.
+type QuickPasteHandler = Box<dyn Fn() + Send + Sync>;
 use store::Store;
 
 #[cfg(windows)]
@@ -42,6 +46,13 @@ pub struct Clipboard {
     shared: Arc<Mutex<Shared>>,
     store: Arc<Store>,
     capacity: usize,
+    quick_paste: Binding,
+    /// Set once by the UI; read when the hotkey fires, so it can be set
+    /// before or after `init`.
+    on_quick_paste: Arc<OnceLock<QuickPasteHandler>>,
+    /// Held while running; dropping it unregisters the chord.
+    #[allow(dead_code)]
+    hotkey: Option<HotkeyHandle>,
     #[cfg(windows)]
     listener: Option<win32::ListenerHandle>,
     #[cfg(not(windows))]
@@ -49,12 +60,15 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings, quick_paste: Binding) -> Self {
         let capacity = settings.effective_capacity();
         Self {
             shared: Arc::new(Mutex::new(Shared { history: ClipboardHistory::new(capacity), pending: None })),
             store: Arc::new(Store::new(Store::default_dir())),
             capacity,
+            quick_paste,
+            on_quick_paste: Arc::new(OnceLock::new()),
+            hotkey: None,
             #[cfg(windows)]
             listener: None,
             #[cfg(not(windows))]
@@ -63,13 +77,13 @@ impl Clipboard {
     }
 }
 
-impl Default for Clipboard {
-    fn default() -> Self {
-        Self::new(Settings::default())
-    }
-}
-
 impl Clipboard {
+    /// What the quick-paste hotkey does. It fires on the hotkey thread, so
+    /// the UI hands it something that hops to its own thread.
+    pub fn on_quick_paste(&self, handler: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_quick_paste.set(Box::new(handler));
+    }
+
     /// Moves on every change to the history; cheap, so the panel can poll
     /// it and rebuild only when it moved.
     pub fn generation(&self) -> u64 {
@@ -157,6 +171,23 @@ impl Module for Clipboard {
             return Ok(());
         }
         self.listener = Some(win32::spawn(self.shared.clone(), self.store.clone(), self.capacity)?);
+        // A chord another app already holds costs quick paste, not the
+        // history: log it and carry on.
+        let handler = self.on_quick_paste.clone();
+        let registered = mullion_hotkeys::HotkeyManager::shared().and_then(|manager| {
+            manager.register(self.quick_paste.modifiers, self.quick_paste.vkey, move || {
+                if let Some(handler) = handler.get() {
+                    handler();
+                }
+            })
+        });
+        match registered {
+            Ok(handle) => self.hotkey = Some(handle),
+            Err(e) => mullion_module_api::diagnostics::log(&format!(
+                "clipboard: quick paste {} unavailable: {}",
+                self.quick_paste, e.0
+            )),
+        }
         Ok(())
     }
 
@@ -168,6 +199,7 @@ impl Module for Clipboard {
 
     #[cfg(windows)]
     fn shutdown(&mut self) {
+        self.hotkey = None;
         if let Some(listener) = self.listener.take() {
             listener.stop();
         }

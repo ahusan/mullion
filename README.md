@@ -12,7 +12,7 @@ module holds no threads, hooks or handles.
 
 | Module | What it does | Default |
 | --- | --- | --- |
-| Clipboard History | The last 200 copies, text and images, searchable and kept across restarts | on |
+| Clipboard History | The last 200 copies, text and images, searchable and kept across restarts; Ctrl+Alt+Win+V pops them up at the mouse to paste | on |
 | Per-App Volume Mixer | Master volume plus every app inline, with app icons | on |
 | System Monitor | CPU, RAM, GPU, network and disk, with sparklines | on |
 | Window Snapping | Snap windows to half-screen zones by hotkey | on |

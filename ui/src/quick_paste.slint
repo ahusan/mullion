@@ -1,0 +1,168 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ClipRow } from "widgets.slint";
+
+// The quick-paste popup: the clipboard history at the mouse, on a hotkey.
+// Type to filter, Up/Down to choose, Enter or a click to paste into the app
+// that had focus, Esc to close. Core does the pasting.
+export component QuickPaste inherits Window {
+    title: "Mullion quick paste";
+    default-font-family: "Segoe UI Variable Text";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    preferred-width: 380px;
+    preferred-height: 420px;
+
+    in property <bool> glass;
+    in property <[ClipRow]> rows;
+    in-out property <string> query;
+    in-out property <int> selected;
+
+    callback query-edited();
+    callback pick(string);
+    callback cancel();
+
+    // Every row is this tall, so the list can scroll to the selection.
+    property <length> row-height: 48px;
+    property <length> row-gap: 4px;
+
+    // Called by core on every open: empty search, first row, cursor in the box.
+    public function reset() {
+        query = "";
+        selected = 0;
+        list.viewport-y = 0;
+        search.focus();
+    }
+
+    changed selected => {
+        // Keep the selected row in view as the arrows move it.
+        let top = selected * (row-height + row-gap);
+        if (top < -list.viewport-y) {
+            list.viewport-y = -top;
+        } else if (top + row-height > -list.viewport-y + list.visible-height) {
+            list.viewport-y = -(top + row-height - list.visible-height);
+        }
+    }
+
+    FocusScope {
+        // Ahead of the search box, which would otherwise take the keys.
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                cancel();
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                selected = min(selected + 1, rows.length - 1);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                selected = max(selected - 1, 0);
+                return accept;
+            }
+            if (event.text == Key.Return && rows.length > 0) {
+                pick(rows[selected].id);
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            background: glass ? Theme.glass-tint : Theme.solid-bg;
+            border-width: 1px;
+            border-color: Theme.panel-border;
+            clip: true;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Rectangle {
+                    height: 32px;
+                    background: Theme.card;
+                    border-radius: Theme.radius-card;
+                    border-width: 1px;
+                    border-color: search.has-focus ? Theme.accent : Theme.card-border;
+                    if query == "": Text {
+                        x: 12px;
+                        height: parent.height;
+                        text: "Search copies \u{b7} Enter to paste";
+                        font-size: 12px;
+                        color: Theme.ink-3;
+                        vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        search := TextInput {
+                            text <=> root.query;
+                            single-line: true;
+                            font-size: 12px;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            accessible-label: "Search copies";
+                            edited => {
+                                selected = 0;
+                                query-edited();
+                            }
+                        }
+                    }
+                }
+
+                if rows.length == 0: Text {
+                    x: 4px;
+                    text: query == "" ? "Nothing copied yet." : "No copies match";
+                    font-size: 12px;
+                    color: Theme.ink-3;
+                }
+
+                list := ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: row-gap;
+                        for clip[i] in rows: Rectangle {
+                            height: row-height;
+                            background: i == selected ? Theme.accent-dim : touch.has-hover ? Theme.card-hi : Theme.card;
+                            border-radius: Theme.radius-card;
+                            border-width: 1px;
+                            border-color: i == selected ? Theme.accent : Theme.card-border;
+                            accessible-role: button;
+                            accessible-label: clip.is-image ? "Paste image " + clip.size : "Paste " + clip.text;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                if clip.is-image: Image {
+                                    source: clip.thumb;
+                                    y: (parent.height - self.height) / 2;
+                                    height: 32px;
+                                    width: min(160px, 32px * clip.thumb.width / max(clip.thumb.height, 1));
+                                    image-fit: contain;
+                                }
+                                Text {
+                                    text: clip.is-image ? clip.size : clip.text;
+                                    font-size: 12px;
+                                    color: clip.is-image ? Theme.ink-2 : Theme.ink;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: clip.age;
+                                    font-size: 11px;
+                                    color: Theme.ink-3;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            touch := TouchArea {
+                                clicked => {
+                                    pick(clip.id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

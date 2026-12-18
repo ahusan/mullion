@@ -66,6 +66,7 @@ const HOTKEY_DESCRIPTIONS: &[(&str, &str)] = &[
     ("window_snap.down", "Snap window to bottom"),
     ("capture.screen", "Capture the screen"),
     ("switcher.next", "Switch to previous window"),
+    ("clipboard.quick_paste", "Quick paste from clipboard history"),
 ];
 
 /// Stats the user can opt into showing in the tray icon's hover tooltip -
@@ -126,6 +127,53 @@ fn main() {
     let hover = Rc::new(RefCell::new(Hover::new()));
     let taskbar_icons = Rc::new(RefCell::new(taskbar_icons));
     let models = DashboardModels::default();
+    let quick_paste = Rc::new(QuickPasteState {
+        popup: create_as(PopupKind::Popup, QuickPaste::new).expect("failed to create quick paste popup"),
+        target: Cell::new(None),
+        opened_at: Cell::new(Instant::now()),
+        models: models.clone(),
+        registry: registry.clone(),
+        settings: settings.clone(),
+    });
+    {
+        let weak = Rc::downgrade(&quick_paste);
+        quick_paste.popup.on_pick(move |id| {
+            if let Some(qp) = weak.upgrade() {
+                qp.pick(&id);
+            }
+        });
+        let weak = Rc::downgrade(&quick_paste);
+        quick_paste.popup.on_cancel(move || {
+            if let Some(qp) = weak.upgrade() {
+                qp.cancel();
+            }
+        });
+        let weak = Rc::downgrade(&quick_paste);
+        quick_paste.popup.on_query_edited(move || {
+            if let Some(qp) = weak.upgrade() {
+                qp.refresh();
+            }
+        });
+        let weak = Rc::downgrade(&quick_paste);
+        TOGGLE_QUICK_PASTE.with(|toggle| {
+            *toggle.borrow_mut() = Some(Box::new(move || {
+                if let Some(qp) = weak.upgrade() {
+                    qp.toggle();
+                }
+            }));
+        });
+        if let Some(clipboard) = registry.borrow().get_as::<clipboard::Clipboard>("clipboard") {
+            clipboard.on_quick_paste(|| {
+                let _ = slint::invoke_from_event_loop(|| {
+                    TOGGLE_QUICK_PASTE.with(|toggle| {
+                        if let Some(toggle) = toggle.borrow().as_ref() {
+                            toggle();
+                        }
+                    });
+                });
+            });
+        }
+    }
     window.set_displays(models.displays.clone().into());
     window.set_tabs(models.tabs.clone().into());
     window.set_volume_sessions(models.volume_sessions.clone().into());
@@ -477,10 +525,13 @@ fn main() {
         let registry = registry.clone();
         let models = models.clone();
         let last_tray_rect = last_tray_rect.clone();
+        let quick_paste = quick_paste.clone();
         dismiss_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(150),
             move || {
+                // A click anywhere else closes the popup, like a menu.
+                quick_paste.dismiss_if_unfocused();
                 let Some(window) = window_weak.upgrade() else {
                     return;
                 };
@@ -941,20 +992,11 @@ fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &Modul
     }
     *models.clips_built.borrow_mut() = Some((generation, query.clone(), Instant::now()));
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let now = unix_now();
     let all = clipboard.search("");
     let mut thumbs = models.thumbs.borrow_mut();
     thumbs.retain(|id, _| all.iter().any(|e| e.id == *id));
-    let mut row = |e: &clipboard::EntryView| ClipRow {
-        id: e.id.to_string().into(),
-        is_image: e.text.is_none(),
-        text: e.text.as_deref().map(|t| clipboard::preview(t, 160)).unwrap_or_default().into(),
-        thumb: e.thumb.as_deref().map(|p| cached_thumb(&mut thumbs, e.id, p)).unwrap_or_default(),
-        size: if e.text.is_none() { format!("{}\u{d7}{}", e.width, e.height) } else { String::new() }.into(),
-        age: clipboard::relative_time(now, e.copied_at).into(),
-    };
+    let mut row = |e: &clipboard::EntryView| clip_row(e, now, &mut thumbs);
     window.set_clipboard_count(all.len() as i32);
     let rows: Vec<ClipRow> = if query.is_empty() {
         all.iter().map(&mut row).collect()
@@ -974,6 +1016,244 @@ fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &Modul
         })
         .collect();
     sync_ordered_rows(&models.shots, shots, |p| (p.left.id.clone(), p.right.id.clone()));
+}
+
+thread_local! {
+    /// Opens or closes the quick-paste popup; set once in `main`. The hotkey
+    /// fires on another thread, which can only post a plain closure back to
+    /// this one, so the popup's state is reached through here.
+    static TOGGLE_QUICK_PASTE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// How many matches the popup lists. Past this, typing is quicker than
+/// scrolling.
+const QUICK_PASTE_ROWS: usize = 50;
+
+/// The quick-paste popup and the window it pastes into.
+struct QuickPasteState {
+    popup: QuickPaste,
+    /// The window that had focus when the hotkey was pressed.
+    target: Cell<Option<windows::Win32::Foundation::HWND>>,
+    /// Focus takes a moment to arrive, so the focus-loss check waits.
+    opened_at: Cell<Instant>,
+    models: DashboardModels,
+    registry: Rc<RefCell<ModuleRegistry>>,
+    settings: Rc<RefCell<Settings>>,
+}
+
+impl QuickPasteState {
+    fn is_open(&self) -> bool {
+        self.popup.window().is_visible()
+    }
+
+    fn toggle(&self) {
+        if self.is_open() {
+            self.cancel();
+        } else {
+            self.open();
+        }
+    }
+
+    fn open(&self) {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+
+        let foreground = unsafe { GetForegroundWindow() };
+        // Opened over Mullion's own panel there's nowhere to paste: it only copies.
+        self.target.set((!foreground.is_invalid() && !foreground_is_own_process()).then_some(foreground));
+
+        push_accent(self.popup.global::<Theme>(), &self.settings.borrow());
+        self.popup.invoke_reset();
+        self.refresh();
+
+        let handle = self.popup.window();
+        const LOGICAL: (f32, f32) = (380.0, 420.0); // quick_paste.slint's preferred size
+        handle.set_size(slint::LogicalSize::new(LOGICAL.0, LOGICAL.1));
+        let mut cursor = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut cursor) };
+        let scale = mullion_core::panel_position::resolve_panel_size(
+            mullion_core::panel_position::ScreenSize { width: LOGICAL.0 as f64, height: LOGICAL.1 as f64 },
+            handle.scale_factor() as f64,
+        );
+        let at = mullion_core::panel_position::place_at_point(
+            mullion_core::panel_position::ScreenPoint { x: cursor.x as f64, y: cursor.y as f64 },
+            scale,
+            work_area_at(cursor),
+        );
+        handle.set_position(slint::PhysicalPosition::new(at.x as i32, at.y as i32));
+        let _ = handle.show();
+        self.opened_at.set(Instant::now());
+        frost_when_shown(&self.popup, true, QuickPaste::set_glass);
+        // On the first open the native window only exists once the event
+        // loop has had a turn, so focus is taken then.
+        let popup = self.popup.as_weak();
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            if let Some(hwnd) = popup.upgrade().and_then(|p| window_hwnd(p.window())) {
+                take_foreground(hwnd);
+            }
+        });
+    }
+
+    /// The history's newest matches for the search box.
+    fn refresh(&self) {
+        let registry = self.registry.borrow();
+        let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") else { return };
+        let now = unix_now();
+        let mut thumbs = self.models.thumbs.borrow_mut();
+        let rows: Vec<ClipRow> = clipboard
+            .search(&self.popup.get_query())
+            .iter()
+            .take(QUICK_PASTE_ROWS)
+            .map(|e| clip_row(e, now, &mut thumbs))
+            .collect();
+        self.popup.set_rows(Rc::new(slint::VecModel::from(rows)).into());
+    }
+
+    /// Esc, or the hotkey again: close and hand focus back.
+    fn cancel(&self) {
+        let _ = self.popup.window().hide();
+        if let Some(target) = self.target.take() {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(target);
+            }
+        }
+    }
+
+    /// Focus went elsewhere: close without stealing it back.
+    fn dismiss_if_unfocused(&self) {
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let settled = self.opened_at.get().elapsed() > Duration::from_millis(400);
+        if settled && self.is_open() && window_hwnd(self.popup.window()) != Some(unsafe { GetForegroundWindow() }) {
+            self.target.set(None);
+            let _ = self.popup.window().hide();
+        }
+    }
+
+    /// Puts entry `id` on the clipboard, gives focus back to the target
+    /// window, and pastes there once the copy has landed.
+    fn pick(&self, id: &str) {
+        use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+        let Ok(id) = id.parse::<u64>() else { return };
+        let before = unsafe { GetClipboardSequenceNumber() };
+        let copied = self
+            .registry
+            .borrow()
+            .get_as::<clipboard::Clipboard>("clipboard")
+            .map(|c| c.copy_entry(id));
+        let _ = self.popup.window().hide();
+        if let Some(Err(e)) = copied {
+            mullion_module_api::diagnostics::log(&format!("quick paste: {e}"));
+            self.target.set(None);
+            return;
+        }
+        let Some(target) = self.target.take() else { return };
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(target);
+        }
+        paste_when_ready(before, Instant::now());
+    }
+}
+
+/// Sends Ctrl+V once the clipboard has changed since `before` (an image is
+/// decoded on a thread, so it lands a moment later) and the hotkey's Alt and
+/// Win keys are up - pressed with them, Ctrl+V would be a different chord.
+/// Gives up after a second and a half.
+fn paste_when_ready(before: u32, started: Instant) {
+    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_MENU, VK_RWIN};
+    let held = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
+        GetAsyncKeyState(key.0 as i32) < 0
+    };
+    let landed = unsafe { GetClipboardSequenceNumber() } != before;
+    let released = !held(VK_MENU) && !held(VK_LWIN) && !held(VK_RWIN);
+    // A short floor too, so the target has its focus back before the keys arrive.
+    if landed && released && started.elapsed() >= Duration::from_millis(60) {
+        send_ctrl_v();
+    } else if started.elapsed() < Duration::from_millis(1500) {
+        slint::Timer::single_shot(Duration::from_millis(20), move || paste_when_ready(before, started));
+    } else {
+        mullion_module_api::diagnostics::log("quick paste: copied, but gave up waiting to paste");
+    }
+}
+
+fn send_ctrl_v() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY, VK_CONTROL,
+    };
+    let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() } },
+    };
+    let v = VIRTUAL_KEY(u16::from(b'V'));
+    let inputs = [
+        key(VK_CONTROL, KEYBD_EVENT_FLAGS(0)),
+        key(v, KEYBD_EVENT_FLAGS(0)),
+        key(v, KEYEVENTF_KEYUP),
+        key(VK_CONTROL, KEYEVENTF_KEYUP),
+    ];
+    // An elevated target (an admin terminal, say) refuses input from a
+    // normal process; the entry is still on the clipboard for Ctrl+V.
+    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Brings `hwnd` to the front with the keyboard. Windows only lets the
+/// foreground app hand focus over, so this borrows the current foreground
+/// thread's input state for the call.
+fn take_foreground(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+    };
+    unsafe {
+        let foreground_thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let this_thread = GetCurrentThreadId();
+        let attach = foreground_thread != 0 && foreground_thread != this_thread;
+        if attach {
+            let _ = AttachThreadInput(this_thread, foreground_thread, true);
+        }
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attach {
+            let _ = AttachThreadInput(this_thread, foreground_thread, false);
+        }
+    }
+}
+
+/// The usable area (minus the taskbar) of the monitor under `point`.
+fn work_area_at(point: windows::Win32::Foundation::POINT) -> mullion_core::panel_position::ScreenRect {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &mut info) };
+    let r = info.rcWork;
+    mullion_core::panel_position::ScreenRect {
+        x: r.left as f64,
+        y: r.top as f64,
+        width: (r.right - r.left) as f64,
+        height: (r.bottom - r.top) as f64,
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// One history entry as the panel and the quick-paste popup show it.
+fn clip_row(
+    e: &clipboard::EntryView,
+    now: u64,
+    thumbs: &mut std::collections::HashMap<u64, slint::Image>,
+) -> ClipRow {
+    ClipRow {
+        id: e.id.to_string().into(),
+        is_image: e.text.is_none(),
+        text: e.text.as_deref().map(|t| clipboard::preview(t, 160)).unwrap_or_default().into(),
+        thumb: e.thumb.as_deref().map(|p| cached_thumb(thumbs, e.id, p)).unwrap_or_default(),
+        size: if e.text.is_none() { format!("{}\u{d7}{}", e.width, e.height) } else { String::new() }.into(),
+        age: clipboard::relative_time(now, e.copied_at).into(),
+    }
 }
 
 /// The decoded thumbnail for entry `id`, read from `path` only the first
@@ -1115,23 +1395,38 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
 }
 
 thread_local! {
-    /// True only while the hover card is being constructed, so the backend
-    /// hook below changes that one window and no other.
-    static CREATING_HOVER_CARD: Cell<bool> = const { Cell::new(false) };
+    /// How the window being constructed right now should be made; the
+    /// backend hook below reads it, so it changes that window and no other.
+    static CREATING: Cell<PopupKind> = const { Cell::new(PopupKind::Normal) };
+}
+
+#[derive(Clone, Copy)]
+enum PopupKind {
+    Normal,
+    /// No taskbar button: a transient popup.
+    Popup,
+    /// No taskbar button and never activated: the hover card.
+    Inactive,
+}
+
+/// Builds a component with `CREATING` set to `kind` for its window.
+fn create_as<T>(kind: PopupKind, create: impl FnOnce() -> T) -> T {
+    CREATING.set(kind);
+    let created = create();
+    CREATING.set(PopupKind::Normal);
+    created
 }
 
 /// Selects Slint's winit backend explicitly, for its window-attributes
-/// hook: the hover card is created inactive (so even its first show leaves
-/// the user's app focused) and without a taskbar button.
+/// hook: popups get no taskbar button, and the hover card is created
+/// inactive, so even its first show leaves the user's app focused.
 fn select_backend() {
     use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
     let selected = slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(|attributes| {
-            if CREATING_HOVER_CARD.get() {
-                attributes.with_active(false).with_skip_taskbar(true)
-            } else {
-                attributes
-            }
+        .with_winit_window_attributes_hook(|attributes| match CREATING.get() {
+            PopupKind::Normal => attributes,
+            PopupKind::Popup => attributes.with_skip_taskbar(true),
+            PopupKind::Inactive => attributes.with_active(false).with_skip_taskbar(true),
         })
         .select();
     if let Err(e) = selected {
@@ -1157,9 +1452,7 @@ struct Hover {
 
 impl Hover {
     fn new() -> Self {
-        CREATING_HOVER_CARD.set(true);
-        let card = HoverCard::new().expect("failed to create hover card");
-        CREATING_HOVER_CARD.set(false);
+        let card = create_as(PopupKind::Inactive, HoverCard::new).expect("failed to create hover card");
         Self { card, over: None, shown: false, created: false }
     }
 

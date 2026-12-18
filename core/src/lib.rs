@@ -27,7 +27,10 @@ pub fn build_registry(settings: &settings::Settings) -> ModuleRegistry {
 
     let mut registry = ModuleRegistry::new();
     let modules: Vec<Box<dyn Module>> = vec![
-        Box::new(clipboard::Clipboard::new(settings.clipboard.clone())),
+        Box::new(clipboard::Clipboard::new(
+            settings.clipboard.clone(),
+            key("clipboard.quick_paste"),
+        )),
         Box::new(volume_mixer::VolumeMixer::default()),
         Box::new(sys_monitor::SysMonitor::new(settings.sys_monitor.clone())),
         Box::new(window_snap::WindowSnap::new([
