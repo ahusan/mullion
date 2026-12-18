@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod format;
 pub mod glass;
 pub mod hotkey_bindings;
+pub mod keep_awake;
 pub mod panel_position;
 pub mod module_trait;
 pub mod registry;

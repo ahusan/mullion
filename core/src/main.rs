@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use mullion_core::registry::ModuleRegistry;
 use mullion_core::settings::{self, Settings};
+use mullion_core::keep_awake::KeepAwake;
 use mullion_core::sparkline;
 
 /// The dashboard's persistent row models, kept across refreshes so each
@@ -124,7 +125,8 @@ fn main() {
 
     select_backend();
     let window = MainWindow::new().expect("failed to create main window");
-    let hover = Rc::new(RefCell::new(Hover::new()));
+    let keep_awake = Rc::new(RefCell::new(KeepAwake::default()));
+    let hover = Rc::new(RefCell::new(Hover::new(keep_awake.clone())));
     let taskbar_icons = Rc::new(RefCell::new(taskbar_icons));
     let models = DashboardModels::default();
     let quick_paste = Rc::new(QuickPasteState {
@@ -394,13 +396,21 @@ fn main() {
         let hover = hover.clone();
         let tray = tray.clone();
         let taskbar_icons = taskbar_icons.clone();
+        let keep_awake = keep_awake.clone();
         let mut tips_hidden = false;
         tray_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(200),
             move || {
                 while let Ok(event) = tray_menu::menu_event_receiver().try_recv() {
-                    if event.id.0 == quit_id {
+                    if let Some(choice) = tray.awake_choice(&event.id.0) {
+                        let mut awake = keep_awake.borrow_mut();
+                        match choice.checked_sub(1).map(|i| mullion_core::keep_awake::CHOICES[i].1) {
+                            Some(length) => awake.start(length, Instant::now()),
+                            None => awake.stop(),
+                        }
+                        tray.check_awake(choice);
+                    } else if event.id.0 == quit_id {
                         slint::quit_event_loop().ok();
                     } else if event.id.0 == show_id {
                         if let Some(window) = window_weak.upgrade() {
@@ -488,6 +498,7 @@ fn main() {
         let models = models.clone();
         let hover = hover.clone();
         let taskbar_icons = taskbar_icons.clone();
+        let keep_awake = keep_awake.clone();
         panel_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(500),
@@ -502,10 +513,14 @@ fn main() {
                         refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
                     }
                 }
+                if keep_awake.borrow_mut().expire(Instant::now()) {
+                    tray.check_awake(0);
+                }
                 let monitor_on = registry.borrow().is_running("sys_monitor");
                 let stats = current_stats(&registry.borrow());
                 if !hover.borrow().hovering() {
-                    let tooltip = build_tray_tooltip(stats.as_ref(), &settings.borrow().tray_readouts);
+                    let awake = keep_awake.borrow().status(Instant::now());
+                    let tooltip = build_tray_tooltip(stats.as_ref(), &settings.borrow().tray_readouts, awake);
                     let _ = tray.tray_icon.set_tooltip(Some(tooltip));
                 }
                 taskbar_icons.borrow_mut().update(&settings.borrow().taskbar_readouts, monitor_on, stats.as_ref());
@@ -1448,12 +1463,13 @@ struct Hover {
     over: Option<(tray_icon::TrayIconId, mullion_core::panel_position::ScreenRect, Instant)>,
     shown: bool,
     created: bool,
+    keep_awake: Rc<RefCell<KeepAwake>>,
 }
 
 impl Hover {
-    fn new() -> Self {
+    fn new(keep_awake: Rc<RefCell<KeepAwake>>) -> Self {
         let card = create_as(PopupKind::Inactive, HoverCard::new).expect("failed to create hover card");
-        Self { card, over: None, shown: false, created: false }
+        Self { card, over: None, shown: false, created: false, keep_awake }
     }
 
     fn enter(&mut self, id: tray_icon::TrayIconId, rect: mullion_core::panel_position::ScreenRect) {
@@ -1555,7 +1571,13 @@ impl Hover {
     fn refresh(&self, registry: &ModuleRegistry, settings: &Settings) {
         let monitor_on = registry.is_running("sys_monitor");
         let stats = current_stats(registry);
-        let rows = hover_rows(stats.as_ref(), &settings.tray_readouts);
+        let mut rows = hover_rows(stats.as_ref(), &settings.tray_readouts);
+        if let Some(status) = self.keep_awake.borrow().status(Instant::now()) {
+            rows.insert(
+                0,
+                HoverRow { label: "Keeping awake".into(), value: status.into(), detail: "".into(), fraction: -1.0 },
+            );
+        }
         let note = if !monitor_on {
             "Turn on System Monitor in Settings to see live stats here."
         } else if stats.is_none() {
@@ -1648,8 +1670,15 @@ fn hover_rows(stats: Option<&sys_monitor::SystemStats>, enabled: &[String]) -> V
 /// sampled yet) just gets the app name. Windows' own tray tooltip buffer
 /// caps around 128 UTF-16 characters (see `tray-icon`'s Windows backend),
 /// so this stays well under that rather than relying on silent truncation.
-fn build_tray_tooltip(stats: Option<&sys_monitor::SystemStats>, enabled: &[String]) -> String {
+fn build_tray_tooltip(
+    stats: Option<&sys_monitor::SystemStats>,
+    enabled: &[String],
+    awake: Option<String>,
+) -> String {
     let mut lines = vec!["Mullion".to_string()];
+    if let Some(awake) = awake {
+        lines.push(format!("Keeping awake: {awake}"));
+    }
 
     if let Some(stats) = stats {
         for key in enabled {

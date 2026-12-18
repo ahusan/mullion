@@ -27,6 +27,27 @@ KVMs that it shouldn't be assumed to work.
 
 <p align="center"><img src="site/img/clipboard-demo.gif" width="440" alt="Copying text, searching the clipboard history, and a new snip landing in the Screenshots grid, one click from the clipboard"></p>
 
+## In the tray
+
+- **Numbers on the taskbar.** CPU %, RAM % and GPU temperature sit next to
+  the clock as live numbers, each in its own tray icon. On Windows 11 22H2
+  and later Mullion keeps them out of the ^ overflow on first run; an icon
+  you hide yourself stays hidden. On Windows 10, drag them out once. Pick
+  which ones show under Settings → On the taskbar. They need System Monitor.
+- **Hover card.** Resting the mouse on any Mullion icon shows a card with
+  the stats chosen under Settings → Hover card. It never takes focus from
+  the app you're in.
+- **Quick paste.** Ctrl+Alt+Win+V opens the clipboard history at the mouse:
+  type to filter, ↑/↓ and Enter (or a click) to paste into the app you were
+  in, Esc to close. Apps running as administrator refuse the paste, but the
+  entry is still on the clipboard for Ctrl+V.
+- **Keep awake.** Right-click the tray icon → Keep awake → 30 minutes,
+  1 hour, 2 hours or until you turn it off. While it's on, the PC doesn't
+  sleep and the screen stays on (no screen saver); the tooltip and hover
+  card show the time left. It ends when Mullion quits, so a forgotten session
+  can't outlive a restart. An IT policy that locks the PC after a set idle
+  time may still lock it.
+
 ## Installing
 
 Download `Mullion-Setup-<version>.exe` from the
