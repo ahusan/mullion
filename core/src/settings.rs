@@ -14,6 +14,9 @@ pub struct Settings {
     /// Stat keys (see `main.rs`'s `TRAY_READOUTS`) shown in the tray icon's
     /// hover tooltip, in the order the user enabled them.
     pub tray_readouts: Vec<String>,
+    /// Stat keys (see `taskbar_readout::READOUTS`) shown as live numbers in
+    /// their own tray icons, always visible next to the clock.
+    pub taskbar_readouts: Vec<String>,
     pub appearance: Appearance,
 
     /// Pre-move location of `volume_mixer.hidden_apps`. Read on load,
@@ -48,6 +51,7 @@ impl Default for Settings {
             wsl_monitor: wsl_monitor::Settings::default(),
             hotkeys: crate::hotkey_bindings::HotkeyBindings::default(),
             tray_readouts: vec!["cpu".to_string(), "ram".to_string()],
+            taskbar_readouts: vec!["cpu".to_string(), "ram".to_string(), "gpu".to_string()],
             appearance: Appearance::default(),
             hidden_volume_apps: Vec::new(),
         }
@@ -60,12 +64,26 @@ impl Settings {
     }
 
     pub fn set_tray_readout_enabled(&mut self, key: &str, enabled: bool) {
-        let already_enabled = self.is_tray_readout_enabled(key);
-        if enabled && !already_enabled {
-            self.tray_readouts.push(key.to_string());
-        } else if !enabled && already_enabled {
-            self.tray_readouts.retain(|k| k != key);
-        }
+        toggle_key(&mut self.tray_readouts, key, enabled);
+    }
+
+    pub fn is_taskbar_readout_enabled(&self, key: &str) -> bool {
+        self.taskbar_readouts.iter().any(|k| k == key)
+    }
+
+    pub fn set_taskbar_readout_enabled(&mut self, key: &str, enabled: bool) {
+        toggle_key(&mut self.taskbar_readouts, key, enabled);
+    }
+}
+
+/// Adds or removes `key`, keeping the order the user enabled them in and
+/// never duplicating.
+fn toggle_key(list: &mut Vec<String>, key: &str, enabled: bool) {
+    let present = list.iter().any(|k| k == key);
+    if enabled && !present {
+        list.push(key.to_string());
+    } else if !enabled && present {
+        list.retain(|k| k != key);
     }
 }
 
@@ -346,6 +364,20 @@ hidden_apps = ["new.exe"]
 
         settings.set_tray_readout_enabled("cpu", false);
         assert!(!settings.is_tray_readout_enabled("cpu"));
+    }
+
+    /// Everyone gets the taskbar numbers out of the box, including people
+    /// upgrading with a config.toml written before the field existed.
+    #[test]
+    fn taskbar_readouts_default_on_even_for_older_configs() {
+        for settings in [Settings::default(), parse("tray_readouts = [\"cpu\"]\n").unwrap()] {
+            for key in ["cpu", "ram", "gpu"] {
+                assert!(settings.is_taskbar_readout_enabled(key), "{key}");
+            }
+        }
+        let mut settings = Settings::default();
+        settings.set_taskbar_readout_enabled("ram", false);
+        assert!(!settings.is_taskbar_readout_enabled("ram"));
     }
 
     /// `[hotkeys]` then `capture.screen = ".."` without quotes is the

@@ -73,7 +73,7 @@ const HOTKEY_DESCRIPTIONS: &[(&str, &str)] = &[
 const TRAY_READOUTS: &[(&str, &str)] = &[
     ("cpu", "CPU usage"),
     ("ram", "RAM usage"),
-    ("gpu", "GPU usage + temperature (NVIDIA only)"),
+    ("gpu", "GPU usage + temperature"),
     ("net", "Network speed"),
     ("disk", "Disk usage"),
 ];
@@ -116,6 +116,10 @@ fn main() {
     // off so left-click is free for the panel toggle below; right-click
     // keeps showing the menu (menu_on_right_click is untouched).
     tray.tray_icon.set_show_menu_on_left_click(false);
+    // After the main icon, so the readouts sit beside it. Left-clicking one
+    // opens the panel like the main icon: the click handler below doesn't
+    // check which icon sent it.
+    let mut taskbar_icons = mullion_core::taskbar_readout::Icons::new();
 
     let window = MainWindow::new().expect("failed to create main window");
     let models = DashboardModels::default();
@@ -419,13 +423,15 @@ fn main() {
                         refresh_dashboard(&window, &models, &registry.borrow(), &settings.borrow());
                     }
                 }
+                let monitor_on = registry.borrow().is_running("sys_monitor");
                 let stats = registry
                     .borrow()
                     .get_as::<sys_monitor::SysMonitor>("sys_monitor")
-                    .filter(|_| registry.borrow().is_running("sys_monitor"))
+                    .filter(|_| monitor_on)
                     .and_then(|m| m.current());
                 let tooltip = build_tray_tooltip(stats.as_ref(), &settings.borrow().tray_readouts);
                 let _ = tray.tray_icon.set_tooltip(Some(tooltip));
+                taskbar_icons.update(&settings.borrow().taskbar_readouts, monitor_on, stats.as_ref());
             },
         );
     }
@@ -824,6 +830,23 @@ fn open_settings_window(
     {
         let settings = settings.clone();
         let registry = registry.clone();
+        let slot = slot.clone();
+        settings_window.on_toggle_taskbar_readout(move |key, enabled| {
+            settings
+                .borrow_mut()
+                .set_taskbar_readout_enabled(key.as_str(), enabled);
+            if let Err(e) = settings::save(&settings.borrow()) {
+                mullion_module_api::diagnostics::log(&format!("failed to save settings: {e}"));
+            }
+            if let Some(settings_window) = slot.borrow().as_ref() {
+                refresh_settings_rows(settings_window, &registry.borrow(), &settings.borrow());
+            }
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let registry = registry.clone();
         let main_window_weak = main_window_weak.clone();
         let slot = slot.clone();
         settings_window.on_pick_accent(move |id| {
@@ -1049,6 +1072,16 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
         })
         .collect();
     window.set_tray_readouts(Rc::new(slint::VecModel::from(readouts)).into());
+
+    let taskbar: Vec<TrayReadoutRow> = mullion_core::taskbar_readout::READOUTS
+        .iter()
+        .map(|(key, label)| TrayReadoutRow {
+            key: (*key).into(),
+            label: (*label).into(),
+            enabled: settings.is_taskbar_readout_enabled(key),
+        })
+        .collect();
+    window.set_taskbar_readouts(Rc::new(slint::VecModel::from(taskbar)).into());
 }
 
 /// Builds the tray icon's hover tooltip from whichever stats the user
@@ -1068,7 +1101,7 @@ fn build_tray_tooltip(stats: Option<&sys_monitor::SystemStats>, enabled: &[Strin
                     stats.ram_used_bytes as f64 / GIB,
                     stats.ram_total_bytes as f64 / GIB
                 )),
-                // temp_c is 0 where no sensor is readable (non-NVIDIA).
+                // temp_c is 0 where the driver reports no sensor.
                 "gpu" if stats.gpu.available && stats.gpu.temp_c > 0.0 => lines.push(format!(
                     "GPU  {:.0}%  {:.0}\u{b0}C",
                     stats.gpu.percent, stats.gpu.temp_c

@@ -35,6 +35,34 @@ component Hairline inherits Rectangle {
     background: Theme.line;
 }
 
+// One card of stat toggles: the taskbar numbers and the tray tooltip.
+component ReadoutCard inherits Card {
+    in property <[TrayReadoutRow]> rows;
+    callback changed(string, bool);
+    spacing: 0px;
+    padding-y: 2px;
+    for readout[i] in rows: VerticalLayout {
+        if i > 0: Hairline { }
+        HorizontalLayout {
+            padding-top: 7px;
+            padding-bottom: 7px;
+            Text {
+                text: readout.label;
+                font-size: 12.5px;
+                color: Theme.ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Toggle {
+                checked: readout.enabled;
+                toggled(on) => {
+                    root.changed(readout.key, on);
+                }
+            }
+        }
+    }
+}
+
 export component SettingsWindow inherits Window {
     title: "Mullion Settings";
     // Frameless like the panel; the header below is the title bar.
@@ -48,6 +76,7 @@ export component SettingsWindow inherits Window {
     in property <[ModuleRow]> modules;
     in property <[AccentRow]> accents;
     in property <[TrayReadoutRow]> tray_readouts;
+    in property <[TrayReadoutRow]> taskbar_readouts;
     in property <[HotkeyRow]> hotkeys;
     in property <bool> autostart_enabled;
     in property <string> autostart_error;
@@ -55,6 +84,7 @@ export component SettingsWindow inherits Window {
     callback toggle-module(string, bool);
     callback pick-accent(string);
     callback toggle-tray-readout(string, bool);
+    callback toggle-taskbar-readout(string, bool);
     callback toggle-autostart(bool);
     callback quit();
     callback drag-window();
@@ -226,32 +256,21 @@ export component SettingsWindow inherits Window {
                 }
 
                 SectionLabel {
+                    text: "On the taskbar";
+                    detail: "Needs System Monitor";
+                }
+                ReadoutCard {
+                    rows: taskbar_readouts;
+                    changed(key, on) => { toggle-taskbar-readout(key, on); }
+                }
+
+                SectionLabel {
                     text: "Tray tooltip";
                     detail: "Needs System Monitor";
                 }
-                Card {
-                    spacing: 0px;
-                    padding-y: 2px;
-                    for readout[i] in tray_readouts: VerticalLayout {
-                        if i > 0: Hairline { }
-                        HorizontalLayout {
-                            padding-top: 7px;
-                            padding-bottom: 7px;
-                            Text {
-                                text: readout.label;
-                                font-size: 12.5px;
-                                color: Theme.ink;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            Toggle {
-                                checked: readout.enabled;
-                                toggled(on) => {
-                                    toggle-tray-readout(readout.key, on);
-                                }
-                            }
-                        }
-                    }
+                ReadoutCard {
+                    rows: tray_readouts;
+                    changed(key, on) => { toggle-tray-readout(key, on); }
                 }
 
                 SectionLabel {
