@@ -3,6 +3,7 @@ pub use settings::Settings;
 mod paths;
 mod folder;
 pub use folder::Shot;
+mod thumbs;
 
 #[cfg(windows)]
 mod win32;
