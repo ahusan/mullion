@@ -2,8 +2,8 @@
 //! hash, kept on disk so every file is decoded once ever. The hash is what
 //! ties a file to a clipboard entry of the same picture.
 
-// Callers arrive with the gallery (plan Task 4).
-#![allow(dead_code)]
+// Called from the Windows-only parts of lib.rs, as paths.rs is.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::folder::Shot;
 use std::collections::{HashMap, HashSet};
@@ -51,8 +51,10 @@ impl ThumbIndex {
         self.hashes.insert(key, hash);
     }
 
-    /// Drops every entry not in `keep`, and its thumbnail file.
-    pub fn retain(&mut self, keep: &HashSet<String>) {
+    /// Drops every entry not in `keep`, and its thumbnail file. Returns
+    /// whether any went.
+    pub fn retain(&mut self, keep: &HashSet<String>) -> bool {
+        let before = self.hashes.len();
         let dir = &self.dir;
         self.hashes.retain(|key, _| {
             let kept = keep.contains(key);
@@ -61,6 +63,7 @@ impl ThumbIndex {
             }
             kept
         });
+        self.hashes.len() != before
     }
 
     /// Writes the index to a temporary file, then renames it into place.

@@ -2,12 +2,11 @@
 //! first, the one-time merge of Mullion's old captures folder, and the
 //! time window a clipboard entry and its saved file fall within.
 
-// Callers arrive with the gallery (plan Task 4), which narrows this to
-// non-Windows builds as paths.rs does.
-#![allow(dead_code)]
+// Called from the Windows-only parts of lib.rs, as paths.rs is.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// One screenshot file.
@@ -69,6 +68,39 @@ pub fn merge_plan(old: &[String], existing: &HashSet<String>) -> Vec<(String, St
         plan.push((name.clone(), target));
     }
     plan
+}
+
+/// Moves Mullion's old captures from `old` into `target` as `merge_plan`
+/// says, by rename or, across drives, copy then delete; then removes `old`
+/// if nothing else was in it. Failures are logged and skipped.
+pub fn apply_merge(old: &Path, target: &Path) {
+    let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b);
+    if old == target || same(old, target) {
+        return;
+    }
+    let names = |dir: &Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .map(|entries| entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default()
+    };
+    let old_names = names(old);
+    if old_names.is_empty() && !old.exists() {
+        return;
+    }
+    let existing: HashSet<String> = names(target).into_iter().collect();
+    if let Err(e) = std::fs::create_dir_all(target) {
+        mullion_module_api::diagnostics::log(&format!("capture: merge: {}: {e}", target.display()));
+        return;
+    }
+    for (from, to) in merge_plan(&old_names, &existing) {
+        let (src, dst) = (old.join(&from), target.join(&to));
+        let moved = std::fs::rename(&src, &dst).is_ok()
+            || (std::fs::copy(&src, &dst).is_ok() && std::fs::remove_file(&src).is_ok());
+        if !moved {
+            mullion_module_api::diagnostics::log(&format!("capture: merge: couldn't move {}", src.display()));
+        }
+    }
+    let _ = std::fs::remove_dir(old);
 }
 
 /// Whether a file modified at `modified` could be the saved copy of an
@@ -136,6 +168,29 @@ mod tests {
     #[test]
     fn merge_twice_moves_nothing_the_second_time() {
         assert!(merge_plan(&[], &HashSet::from(["mullion-capture-1.png".to_string()])).is_empty());
+    }
+
+    #[test]
+    fn apply_merge_moves_captures_and_removes_an_emptied_folder() {
+        let old = temp_dir("merge-old");
+        let target = temp_dir("merge-target");
+        std::fs::write(old.join("mullion-capture-1.png"), b"old one").unwrap();
+        std::fs::write(target.join("mullion-capture-1.png"), b"already here").unwrap();
+        apply_merge(&old, &target);
+        assert_eq!(std::fs::read(target.join("mullion-capture-1.png")).unwrap(), b"already here");
+        assert_eq!(std::fs::read(target.join("mullion-capture-1 (2).png")).unwrap(), b"old one");
+        assert!(!old.exists(), "emptied, so removed");
+    }
+
+    #[test]
+    fn apply_merge_leaves_other_files_and_their_folder() {
+        let old = temp_dir("merge-keep-old");
+        let target = temp_dir("merge-keep-target");
+        std::fs::write(old.join("notes.txt"), b"mine").unwrap();
+        apply_merge(&old, &target);
+        assert!(old.join("notes.txt").exists());
+        apply_merge(&old, &old);
+        assert!(old.join("notes.txt").exists(), "merging a folder into itself does nothing");
     }
 
     #[test]
