@@ -191,6 +191,7 @@
   .promises > div { padding-top: 20px; border-top: 1px solid var(--line); }
   dt { font: 600 1.0625rem var(--sans); letter-spacing: -.01em; }
   dd { margin: 8px 0 0; color: var(--ink-soft); font-size: .9688rem; }
+  dd img { display: block; max-width: 100%; height: auto; margin-top: 14px; border-radius: 8px; box-shadow: 0 0 0 1px rgba(255,255,255,.07); }
   .page-note { margin-top: 48px; color: var(--ink-soft); font-size: .9375rem; }
 
   /* ---- install: a real sequence, so it gets numbers ------------------ */
@@ -333,8 +334,10 @@
           <button role="tab" id="t-clip" aria-controls="p-clip" aria-selected="true">Clipboard</button>
           <button role="tab" id="t-shots" aria-controls="p-shots" aria-selected="false">Screenshots</button>
           <button role="tab" id="t-sys" aria-controls="p-sys" aria-selected="false">System</button>
+          <button role="tab" id="t-wsl" aria-controls="p-wsl" aria-selected="false">WSL memory</button>
           <button role="tab" id="t-vol" aria-controls="p-vol" aria-selected="false">Volume</button>
           <button role="tab" id="t-disp" aria-controls="p-disp" aria-selected="false">Display</button>
+          <button role="tab" id="t-awake" aria-controls="p-awake" aria-selected="false">Keep awake</button>
           <button role="tab" id="t-set" aria-controls="p-set" aria-selected="false">Settings</button>
         </div>
 
@@ -359,6 +362,13 @@
           </div>
           <div class="tour-shot"><img src="img/panel-system.png" width="575" height="775" alt="The system tab: CPU, GPU, memory, network, disk and WSL cards with live graphs" loading="lazy"></div>
         </div>
+        <div class="tour-panel" role="tabpanel" id="p-wsl" aria-labelledby="t-wsl">
+          <div class="tour-copy">
+            <h3>Get back the RAM WSL is sitting on.</h3>
+            <p>Task Manager can show WSL holding half your memory when its programs use a fraction of it. The rest is file cache. Mullion shows the split, frees the cache in one click without touching running programs, and tells you the one setting that stops it building up.</p>
+          </div>
+          <div class="tour-shot"><img src="img/panel-wsl.png" width="575" height="775" alt="The WSL memory card: 2 GB in use of 15, 9.5 GB of cache, with Free cache and Open .wslconfig buttons" loading="lazy"></div>
+        </div>
         <div class="tour-panel" role="tabpanel" id="p-vol" aria-labelledby="t-vol">
           <div class="tour-copy">
             <h3>Every app gets its own slider.</h3>
@@ -372,6 +382,13 @@
             <p>Set an external monitor's brightness and contrast over DDC/CI, right from the tray. Support varies across monitors, docks and KVMs, so it's off until you turn it on.</p>
           </div>
           <div class="tour-shot"><img src="img/panel-display.png" width="575" height="775" alt="The display tab: brightness and contrast sliders for each monitor" loading="lazy"></div>
+        </div>
+        <div class="tour-panel" role="tabpanel" id="p-awake" aria-labelledby="t-awake">
+          <div class="tour-copy">
+            <h3>Stop the PC sleeping through a download.</h3>
+            <p>Click the cup at the top of the panel and pick 30 minutes, an hour, two, or until you turn it off. The cup lights up with the time left. It ends when Mullion quits, so it can't outlive a restart.</p>
+          </div>
+          <div class="tour-shot"><img src="img/panel-awake.png" width="575" height="775" alt="The Keep awake menu open under the cup button: 30 minutes, 1 hour, 2 hours, Until I turn it off" loading="lazy"></div>
         </div>
         <div class="tour-panel" role="tabpanel" id="p-set" aria-labelledby="t-set">
           <div class="tour-copy">
@@ -406,11 +423,11 @@
       <dl class="promises">
         <div>
           <dt>Numbers on the taskbar</dt>
-          <dd>CPU, RAM and GPU temperature sit next to the clock, each in its own colour, so a glance is enough. Pick which ones under Settings.</dd>
+          <dd>CPU, RAM and GPU temperature sit next to the clock, each in its own colour, so a glance is enough. Pick which ones under Settings.<img src="img/taskbar-numbers.png" width="240" height="60" alt="The taskbar: GPU 51 degrees in orange, RAM 80 in purple, CPU 6 in blue, beside the Mullion icon" loading="lazy"></dd>
         </div>
         <div>
           <dt>A card on hover</dt>
-          <dd>Rest the mouse on any Mullion icon for the stats you chose, with a bar for each. It never takes focus from the app you're in.</dd>
+          <dd>Rest the mouse on any Mullion icon for the stats you chose, with a bar for each. It never takes focus from the app you're in.<img src="img/hover-card.png" width="307" height="279" alt="The hover card: CPU, memory, GPU, network and disk, each with a bar" loading="lazy"></dd>
         </div>
         <div>
           <dt>Quick paste</dt>
