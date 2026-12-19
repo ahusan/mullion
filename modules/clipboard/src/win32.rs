@@ -36,6 +36,9 @@ const WM_MULLION_SHUTDOWN: u32 = WM_APP + 1;
 /// Posted from `clear()`: empty the history and delete its files here, so
 /// no image write on this thread can interleave with the deletion.
 const WM_MULLION_CLEAR: u32 = WM_APP + 2;
+/// Posted from `remove()`, with the entry id in WPARAM: drop that entry
+/// and its files here, for the same reason as Clear.
+const WM_MULLION_REMOVE: u32 = WM_APP + 3;
 
 struct Listener {
     shared: Arc<Mutex<Shared>>,
@@ -64,6 +67,12 @@ impl ListenerHandle {
     pub fn clear(&self) {
         unsafe {
             let _ = PostThreadMessageW(self.thread_id, WM_MULLION_CLEAR, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    pub fn remove(&self, id: u64) {
+        unsafe {
+            let _ = PostThreadMessageW(self.thread_id, WM_MULLION_REMOVE, WPARAM(id as usize), LPARAM(0));
         }
     }
 }
@@ -140,6 +149,11 @@ unsafe fn run(listener: Listener, capacity: usize, ready_tx: mpsc::Sender<Result
             with_listener(clear_everything);
             continue;
         }
+        if msg.message == WM_MULLION_REMOVE {
+            let id = msg.wParam.0 as u64;
+            with_listener(|listener| remove_one(listener, id));
+            continue;
+        }
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -210,6 +224,20 @@ fn persist(listener: &Listener, gone: &[u64]) {
     let snapshot = lock_or_recover(&listener.shared).history.entries().clone();
     let _ = listener.store.save(&snapshot);
     listener.store.delete_images(gone);
+}
+
+fn remove_one(listener: &Listener, id: u64) {
+    let removed = {
+        let mut shared = lock_or_recover(&listener.shared);
+        if shared.pending.is_some_and(|(_, pending)| pending == id) {
+            shared.pending = None;
+        }
+        shared.history.remove(id)
+    };
+    if let Some(entry) = removed {
+        let gone: &[u64] = if matches!(entry.kind, EntryKind::Image { .. }) { &[id] } else { &[] };
+        persist(listener, gone);
+    }
 }
 
 fn clear_everything(listener: &Listener) {

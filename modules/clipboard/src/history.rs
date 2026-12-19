@@ -116,6 +116,23 @@ impl ClipboardHistory {
         true
     }
 
+    /// Takes entry `id` out of the history; `None` if it isn't there.
+    /// An image's files are the caller's to delete.
+    pub fn remove(&mut self, id: u64) -> Option<Entry> {
+        let at = self.entries.iter().position(|e| e.id == id)?;
+        self.generation += 1;
+        self.entries.remove(at)
+    }
+
+    /// The image entries showing the picture with pixel hash `hash`.
+    pub fn ids_with_hash(&self, hash: u64) -> Vec<u64> {
+        self.entries
+            .iter()
+            .filter(|e| matches!(e.kind, EntryKind::Image { hash: h, .. } if h == hash))
+            .map(|e| e.id)
+            .collect()
+    }
+
     pub fn entries(&self) -> &VecDeque<Entry> {
         &self.entries
     }
@@ -235,6 +252,28 @@ mod tests {
 
     fn ids(history: &ClipboardHistory) -> Vec<u64> {
         history.entries().iter().map(|e| e.id).collect()
+    }
+
+    #[test]
+    fn removes_one_entry_by_id() {
+        let mut h = ClipboardHistory::new(10);
+        h.push(text(1, "a"));
+        h.push(text(2, "b"));
+        let g = h.generation();
+        assert_eq!(h.remove(1).map(|e| e.id), Some(1));
+        assert_eq!(ids(&h), [2]);
+        assert!(h.generation() > g);
+        assert!(h.remove(1).is_none(), "already gone");
+    }
+
+    #[test]
+    fn finds_image_entries_by_hash() {
+        let mut h = ClipboardHistory::new(10);
+        h.push(image(1, 0xabc, 10));
+        h.push(text(2, "x"));
+        h.push(image(3, 0xdef, 10));
+        assert_eq!(h.ids_with_hash(0xabc), [1]);
+        assert!(h.ids_with_hash(0x123).is_empty());
     }
 
     #[test]

@@ -142,6 +142,35 @@ impl Clipboard {
         Err(ModuleError("clipboard is Windows-only".to_string()))
     }
 
+    /// Removes entry `id`, and its files if it's an image. Returns the
+    /// image's pixel hash, so the caller can find the same picture
+    /// elsewhere; `None` for text or an id that's gone.
+    pub fn remove(&self, id: u64) -> Option<u64> {
+        let hash = {
+            let shared = lock_or_recover(&self.shared);
+            match shared.history.get(id).map(|e| &e.kind) {
+                Some(EntryKind::Image { hash, .. }) => Some(*hash),
+                Some(EntryKind::Text(_)) => None,
+                None => return None,
+            }
+        };
+        #[cfg(windows)]
+        if let Some(listener) = &self.listener {
+            listener.remove(id);
+            return hash;
+        }
+        lock_or_recover(&self.shared).history.remove(id);
+        hash
+    }
+
+    /// Removes every image entry showing the picture with pixel hash `hash`.
+    pub fn remove_matching(&self, hash: u64) {
+        let ids = lock_or_recover(&self.shared).history.ids_with_hash(hash);
+        for id in ids {
+            self.remove(id);
+        }
+    }
+
     /// Empties the history, its index and every image file. The listener
     /// does the disk work; without one, there's only memory to clear.
     pub fn clear_history(&self) {
@@ -218,5 +247,29 @@ impl Module for Clipboard {
     #[cfg(not(windows))]
     fn is_running(&self) -> bool {
         self.running
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clipboard_with(entries: Vec<Entry>) -> Clipboard {
+        let clipboard = Clipboard::new(Settings::default(), "Ctrl+Alt+Win+V".parse().unwrap());
+        lock_or_recover(&clipboard.shared).history = ClipboardHistory::from_entries(10, entries);
+        clipboard
+    }
+
+    #[test]
+    fn remove_reports_an_images_hash_only() {
+        let image = |id, hash| Entry { id, copied_at: id, kind: EntryKind::Image { hash, width: 1, height: 1, png_bytes: 1 } };
+        let text = Entry { id: 2, copied_at: 2, kind: EntryKind::Text("t".into()) };
+        let clipboard = clipboard_with(vec![image(1, 0xa1), text, image(3, 0xa1), image(4, 0xb2)]);
+        assert_eq!(clipboard.remove(1), Some(0xa1));
+        assert_eq!(clipboard.remove(2), None, "text has no hash");
+        assert_eq!(clipboard.remove(99), None, "unknown id");
+        clipboard.remove_matching(0xb2);
+        let left: Vec<u64> = clipboard.search("").iter().map(|e| e.id).collect();
+        assert_eq!(left, [3]);
     }
 }
