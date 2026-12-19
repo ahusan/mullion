@@ -1438,11 +1438,7 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
             key: (*key).into(),
             label: (*label).into(),
             enabled: settings.is_taskbar_readout_enabled(key),
-            // Settings is always dark, so the dark-taskbar shade.
-            dot: {
-                let [r, g, b] = mullion_core::taskbar_readout::ink(key, false);
-                slint::Color::from_rgb_u8(r, g, b)
-            },
+            dot: readout_color(key),
         })
         .collect();
     window.set_taskbar_readouts(Rc::new(slint::VecModel::from(taskbar)).into());
@@ -1614,7 +1610,13 @@ impl Hover {
         if let Some(status) = self.keep_awake.borrow().status(Instant::now()) {
             rows.insert(
                 0,
-                HoverRow { label: "Keeping awake".into(), value: status.into(), detail: "".into(), fraction: -1.0 },
+                HoverRow {
+                    label: "Keeping awake".into(),
+                    value: status.into(),
+                    detail: "".into(),
+                    fraction: -1.0,
+                    color: slint::Color::default(),
+                },
             );
         }
         let note = if !monitor_on {
@@ -1650,6 +1652,7 @@ fn hover_rows(stats: Option<&sys_monitor::SystemStats>, enabled: &[String]) -> V
         value: value.into(),
         detail: detail.into(),
         fraction,
+        color: slint::Color::default(),
     };
     let rate = |bytes: f64| {
         let (value, unit) = format_rate(bytes);
@@ -1657,49 +1660,52 @@ fn hover_rows(stats: Option<&sys_monitor::SystemStats>, enabled: &[String]) -> V
     };
     enabled
         .iter()
-        .filter_map(|key| match key.as_str() {
-            "cpu" => Some(row(
-                "CPU",
-                format!("{:.0}%", stats.cpu_percent),
-                format_ghz(stats.cpu_mhz),
-                stats.cpu_percent / 100.0,
-            )),
-            "ram" => Some(row(
-                "Memory",
-                format!("{:.0}%", stats.ram_percent),
-                format!(
-                    "{:.1} / {:.1} GB",
-                    stats.ram_used_bytes as f64 / GIB,
-                    stats.ram_total_bytes as f64 / GIB
-                ),
-                stats.ram_percent / 100.0,
-            )),
-            "gpu" if stats.gpu.available => Some(row(
-                "GPU",
-                format!("{:.0}%", stats.gpu.percent),
-                stats.gpu.detail(),
-                stats.gpu.percent / 100.0,
-            )),
-            "net" => Some(row(
-                "Network",
-                format!("\u{2193} {}", rate(stats.network.down_bytes_per_sec)),
-                format!("\u{2191} {}", rate(stats.network.up_bytes_per_sec)),
-                -1.0,
-            )),
-            "disk" if stats.disk.total_bytes > 0 => Some(row(
-                "Disk",
-                format!(
-                    "{:.0}%",
-                    stats.disk.used_bytes as f64 / stats.disk.total_bytes as f64 * 100.0
-                ),
-                format!(
-                    "{:.0} / {:.0} GB",
-                    stats.disk.used_bytes as f64 / GIB,
-                    stats.disk.total_bytes as f64 / GIB
-                ),
-                (stats.disk.used_bytes as f64 / stats.disk.total_bytes as f64) as f32,
-            )),
-            _ => None,
+        .filter_map(|key| {
+            let row = match key.as_str() {
+                "cpu" => Some(row(
+                    "CPU",
+                    format!("{:.0}%", stats.cpu_percent),
+                    format_ghz(stats.cpu_mhz),
+                    stats.cpu_percent / 100.0,
+                )),
+                "ram" => Some(row(
+                    "Memory",
+                    format!("{:.0}%", stats.ram_percent),
+                    format!(
+                        "{:.1} / {:.1} GB",
+                        stats.ram_used_bytes as f64 / GIB,
+                        stats.ram_total_bytes as f64 / GIB
+                    ),
+                    stats.ram_percent / 100.0,
+                )),
+                "gpu" if stats.gpu.available => Some(row(
+                    "GPU",
+                    format!("{:.0}%", stats.gpu.percent),
+                    stats.gpu.detail(),
+                    stats.gpu.percent / 100.0,
+                )),
+                "net" => Some(row(
+                    "Network",
+                    format!("\u{2193} {}", rate(stats.network.down_bytes_per_sec)),
+                    format!("\u{2191} {}", rate(stats.network.up_bytes_per_sec)),
+                    -1.0,
+                )),
+                "disk" if stats.disk.total_bytes > 0 => Some(row(
+                    "Disk",
+                    format!(
+                        "{:.0}%",
+                        stats.disk.used_bytes as f64 / stats.disk.total_bytes as f64 * 100.0
+                    ),
+                    format!(
+                        "{:.0} / {:.0} GB",
+                        stats.disk.used_bytes as f64 / GIB,
+                        stats.disk.total_bytes as f64 / GIB
+                    ),
+                    (stats.disk.used_bytes as f64 / stats.disk.total_bytes as f64) as f32,
+                )),
+                _ => None,
+            };
+            row.map(|row| HoverRow { color: readout_color(key), ..row })
         })
         .collect()
 }
@@ -1791,6 +1797,17 @@ fn app_icon(exe_path: &str) -> Option<slint::Image> {
 /// per-module `show_*` flags that control whether its tile is visible at
 /// all. Modules without a dashboard tile (window_snap, switcher) never
 /// appear here - they're Settings-only.
+/// A taskbar number's colour, for the matching dot in Settings and the hover
+/// card; transparent for stats that have no number. Both are always dark,
+/// so the dark-taskbar shade.
+fn readout_color(key: &str) -> slint::Color {
+    if !mullion_core::taskbar_readout::READOUTS.iter().any(|(k, _)| *k == key) {
+        return slint::Color::default();
+    }
+    let [r, g, b] = mullion_core::taskbar_readout::ink(key, false);
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
 /// Keep awake choice `choice`, numbered as the tray menu is: 0 for Off,
 /// then 1 + the index into `keep_awake::CHOICES`. Ticks it in the tray
 /// menu too, whichever of the menu and the panel picked it.
@@ -2099,6 +2116,8 @@ mod tests {
         assert!(rows[0].fraction < 0.0, "network has no bar");
         assert_eq!(rows[1].value, "42%");
         assert_eq!(rows[2].fraction, 0.25);
+        assert_eq!(rows[1].color, readout_color("cpu"), "CPU keys its taskbar number's colour");
+        assert_eq!(rows[0].color.alpha(), 0, "network has no number, so no colour");
         assert!(hover_rows(None, &enabled).is_empty());
     }
 

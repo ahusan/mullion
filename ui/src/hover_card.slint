@@ -8,6 +8,9 @@ export struct HoverRow {
     value: string,
     detail: string,
     fraction: float,
+    // The stat's taskbar-number colour, so the card doubles as their key;
+    // transparent for stats with no number, which keep the accent.
+    color: color,
 }
 
 // The card that appears above Mullion's tray icons on hover, in place of
@@ -55,6 +58,15 @@ export component HoverCard inherits Window {
                 spacing: 5px;
                 HorizontalLayout {
                     spacing: 8px;
+                    if row.color.alpha > 0: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: row.color;
+                        }
+                    }
                     Text {
                         text: row.label;
                         font-size: 12px;
@@ -82,6 +94,7 @@ export component HoverCard inherits Window {
                 }
                 if row.fraction >= 0: Bar {
                     value: row.fraction;
+                    fill: row.color.alpha > 0 ? row.color : Theme.accent;
                 }
             }
         }

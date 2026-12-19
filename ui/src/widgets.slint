@@ -240,6 +240,7 @@ export component Sparkline inherits Rectangle {
 // Thin progress bar (memory, disk).
 export component Bar inherits Rectangle {
     in property <float> value;
+    in property <brush> fill: Theme.accent;
     height: 6px;
     border-radius: 3px;
     background: Theme.bar-track;
@@ -249,7 +250,7 @@ export component Bar inherits Rectangle {
         x: 0;
         width: root.width * clamp(root.value, 0, 1);
         border-radius: 3px;
-        background: Theme.accent;
+        background: root.fill;
     }
 }
 
