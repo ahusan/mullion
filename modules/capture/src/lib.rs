@@ -1,6 +1,8 @@
 mod settings;
 pub use settings::Settings;
 mod paths;
+mod folder;
+pub use folder::Shot;
 
 #[cfg(windows)]
 mod win32;
