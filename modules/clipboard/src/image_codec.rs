@@ -37,7 +37,13 @@ pub fn dib_to_rgba(dib: &[u8]) -> Option<RgbaImage> {
             if masks != (0x00FF_0000, 0x0000_FF00, 0x0000_00FF) {
                 return None;
             }
-            if header_size == 40 {
+            // After a V4/V5 header the masks are already inside it, but
+            // when Windows makes CF_DIBV5 from an app's plain bitmap it
+            // writes them again after the header. Twelve bytes that spell
+            // exactly the masks are that copy: as pixels they'd be a fully
+            // transparent red, green and blue in a row.
+            let repeated = || Some((u32_at(dib, header_size)?, u32_at(dib, header_size + 4)?, u32_at(dib, header_size + 8)?));
+            if header_size == 40 || repeated() == Some(masks) {
                 offset += 12;
             }
         }
@@ -154,6 +160,33 @@ mod tests {
             out.extend(row);
         }
         out
+    }
+
+    /// `dib`'s picture behind a BITMAPV5HEADER with BI_BITFIELDS, its masks
+    /// in the header; `repeat_masks` adds the copy Windows puts after the
+    /// header when it makes CF_DIBV5 from an app's plain bitmap.
+    fn v5_dib(pixels: &[[u8; 4]], repeat_masks: bool) -> Vec<u8> {
+        let plain = dib(2, 2, 32, pixels);
+        let mut out = plain[..40].to_vec();
+        out[0..4].copy_from_slice(&124u32.to_le_bytes());
+        out[16..20].copy_from_slice(&BI_BITFIELDS.to_le_bytes());
+        let masks: Vec<u8> = [0x00FF_0000u32, 0x0000_FF00, 0x0000_00FF].iter().flat_map(|m| m.to_le_bytes()).collect();
+        out.extend(&masks);
+        out.extend(0xFF00_0000u32.to_le_bytes());
+        out.resize(124, 0);
+        if repeat_masks {
+            out.extend(&masks);
+        }
+        out.extend(&plain[40..]);
+        out
+    }
+
+    #[test]
+    fn a_v5_dib_with_windows_repeated_masks_reads_unshifted() {
+        let pixels = [[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 255], [10, 11, 12, 255]];
+        let expected = dib_to_rgba(&dib(2, 2, 32, &pixels)).unwrap();
+        assert_eq!(dib_to_rgba(&v5_dib(&pixels, true)).unwrap(), expected);
+        assert_eq!(dib_to_rgba(&v5_dib(&pixels, false)).unwrap(), expected, "the usual V5 still reads");
     }
 
     #[test]
