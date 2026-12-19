@@ -226,18 +226,17 @@ fn persist(listener: &Listener, gone: &[u64]) {
     listener.store.delete_images(gone);
 }
 
+/// `Clipboard::remove` already took entry `id` out of the history; save
+/// that and delete its files (a text entry has none to find).
 fn remove_one(listener: &Listener, id: u64) {
-    let removed = {
+    {
         let mut shared = lock_or_recover(&listener.shared);
         if shared.pending.is_some_and(|(_, pending)| pending == id) {
             shared.pending = None;
         }
-        shared.history.remove(id)
-    };
-    if let Some(entry) = removed {
-        let gone: &[u64] = if matches!(entry.kind, EntryKind::Image { .. }) { &[id] } else { &[] };
-        persist(listener, gone);
+        shared.history.remove(id);
     }
+    persist(listener, &[id]);
 }
 
 fn clear_everything(listener: &Listener) {

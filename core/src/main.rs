@@ -159,6 +159,15 @@ fn main() {
             }
         });
         let weak = Rc::downgrade(&quick_paste);
+        quick_paste.popup.on_remove(move |id| {
+            if let Some(qp) = weak.upgrade() {
+                if let Ok(id) = id.parse::<u64>() {
+                    remove_clip(&qp.registry.borrow(), id);
+                }
+                qp.refresh();
+            }
+        });
+        let weak = Rc::downgrade(&quick_paste);
         quick_paste.popup.on_query_edited(move || {
             if let Some(qp) = weak.upgrade() {
                 qp.refresh();
@@ -306,6 +315,31 @@ fn main() {
             }
             if let Some(window) = window_weak.upgrade() {
                 flash_copied(&window, path);
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        let window_weak = window.as_weak();
+        let models = models.clone();
+        window.on_remove_clip(move |id| {
+            let Ok(id) = id.parse::<u64>() else { return };
+            remove_clip(&registry.borrow(), id);
+            if let Some(window) = window_weak.upgrade() {
+                rebuild_lists(&window, &models, &registry.borrow());
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        let window_weak = window.as_weak();
+        let models = models.clone();
+        window.on_remove_shot(move |path| {
+            remove_shot(&registry.borrow(), std::path::Path::new(path.as_str()));
+            if let Some(window) = window_weak.upgrade() {
+                rebuild_lists(&window, &models, &registry.borrow());
             }
         });
     }
@@ -1074,6 +1108,41 @@ fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &Modul
         clipboard.search(&query).iter().map(&mut row).collect()
     };
     sync_ordered_rows(&models.clips, rows, |r| r.id.clone());
+}
+
+/// Removes clipboard entry `id`; if it was a picture, its saved copies in
+/// the Screenshots folder go to the Recycle Bin too.
+fn remove_clip(registry: &ModuleRegistry, id: u64) {
+    let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") else { return };
+    // Read before removing: the entry is gone after.
+    let copied_at = clipboard.search("").iter().find(|e| e.id == id).map(|e| e.copied_at);
+    let Some(hash) = clipboard.remove(id) else { return };
+    if let (Some(copied_at), Some(capture)) = (copied_at, registry.get_as::<capture::Capture>("capture")) {
+        if registry.is_running("capture") {
+            capture.recycle_matching(hash, copied_at);
+        }
+    }
+}
+
+/// Sends the screenshot at `path` to the Recycle Bin, and drops the
+/// clipboard entries showing the same picture.
+fn remove_shot(registry: &ModuleRegistry, path: &std::path::Path) {
+    let Some(capture) = registry.get_as::<capture::Capture>("capture") else { return };
+    let Some(hash) = capture.recycle_shot(path) else { return };
+    if registry.is_running("clipboard") {
+        if let Some(clipboard) = registry.get_as::<clipboard::Clipboard>("clipboard") {
+            clipboard.remove_matching(hash);
+        }
+    }
+}
+
+/// Rebuilds the Clipboard and Screenshots lists now, after a removal,
+/// rather than at the next tick.
+fn rebuild_lists(window: &MainWindow, models: &DashboardModels, registry: &ModuleRegistry) {
+    *models.clips_built.borrow_mut() = None;
+    models.shots_built.set(None);
+    refresh_clips(window, models, registry);
+    refresh_shots_tab(window, models, registry);
 }
 
 /// Shows "Copied" on the row or tile `id` for a moment.

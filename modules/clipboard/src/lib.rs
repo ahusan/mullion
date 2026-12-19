@@ -145,22 +145,20 @@ impl Clipboard {
     /// Removes entry `id`, and its files if it's an image. Returns the
     /// image's pixel hash, so the caller can find the same picture
     /// elsewhere; `None` for text or an id that's gone.
+    ///
+    /// The entry leaves the history at once, so the rows rebuilt next don't
+    /// show it; the listener then saves the index and deletes the files on
+    /// its own thread, after any write of them still queued there.
     pub fn remove(&self, id: u64) -> Option<u64> {
-        let hash = {
-            let shared = lock_or_recover(&self.shared);
-            match shared.history.get(id).map(|e| &e.kind) {
-                Some(EntryKind::Image { hash, .. }) => Some(*hash),
-                Some(EntryKind::Text(_)) => None,
-                None => return None,
-            }
-        };
+        let removed = lock_or_recover(&self.shared).history.remove(id)?;
         #[cfg(windows)]
         if let Some(listener) = &self.listener {
             listener.remove(id);
-            return hash;
         }
-        lock_or_recover(&self.shared).history.remove(id);
-        hash
+        match removed.kind {
+            EntryKind::Image { hash, .. } => Some(hash),
+            EntryKind::Text(_) => None,
+        }
     }
 
     /// Removes every image entry showing the picture with pixel hash `hash`.

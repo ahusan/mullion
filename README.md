@@ -12,12 +12,12 @@ module holds no threads, hooks or handles.
 
 | Module | What it does | Default |
 | --- | --- | --- |
-| Clipboard History | The last 200 copies, text and images, searchable and kept across restarts; Ctrl+Alt+Win+V pops them up at the mouse to paste | on |
+| Clipboard History | The last 200 copies, text and images, searchable and kept across restarts; Ctrl+Alt+Win+V pops them up at the mouse to paste; ✕ on a row removes it | on |
 | Per-App Volume Mixer | Master volume plus every app inline, with app icons | on |
 | System Monitor | CPU, RAM, GPU, network and disk, with sparklines | on |
 | Window Snapping | Snap windows to half-screen zones by hotkey | on |
 | App Switcher | Alt-tab replacement with live previews | on |
-| Screenshots | Your recent snips in a grid, one click to copy again; full-screen capture by hotkey | on |
+| Screenshots | Windows' Screenshots folder in a grid, newest first, one click to copy again; full-screen captures by hotkey save there too; ✕ sends a screenshot to the Recycle Bin | on |
 | WSL Monitor | Per-distro CPU/RAM/disk, which Task Manager can't show | off |
 | Display Control | Monitor brightness and contrast over DDC/CI | off |
 
@@ -41,8 +41,13 @@ KVMs that it shouldn't be assumed to work.
   the app you're in.
 - **Quick paste.** Ctrl+Alt+Win+V opens the clipboard history at the mouse:
   type to filter, ↑/↓ and Enter (or a click) to paste into the app you were
-  in, Esc to close. Apps running as administrator refuse the paste, but the
-  entry is still on the clipboard for Ctrl+V.
+  in, Delete to remove the highlighted entry, Esc to close. Apps running as
+  administrator refuse the paste, but the entry is still on the clipboard
+  for Ctrl+V.
+- **Removing one thing.** ✕ on a clipboard row or a screenshot removes just
+  that one. A snip is both, so removing it from either place removes both:
+  the clipboard entry goes, and the file goes to the Recycle Bin, where you
+  can restore it.
 - **Keep awake.** Click the cup at the top of the panel (or right-click the
   tray icon → Keep awake) and pick 30 minutes, 1 hour, 2 hours or until you
   turn it off. The cup lights up with the time left, or "Awake" when it runs

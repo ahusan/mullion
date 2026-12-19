@@ -22,6 +22,8 @@ export component QuickPaste inherits Window {
     callback query-edited();
     callback pick(string);
     callback cancel();
+    // Delete: drop the highlighted entry from the history.
+    callback remove(string);
 
     // Every row is this tall, so the list can scroll to the selection.
     property <length> row-height: 48px;
@@ -62,6 +64,13 @@ export component QuickPaste inherits Window {
             }
             if (event.text == Key.Return && rows.length > 0) {
                 pick(rows[selected].id);
+                return accept;
+            }
+            if (event.text == Key.Delete && rows.length > 0) {
+                remove(rows[selected].id);
+                // `rows` is already the list without it: keep the highlight
+                // on the row that took its place, or the new last one.
+                selected = max(0, min(selected, rows.length - 1));
                 return accept;
             }
             reject

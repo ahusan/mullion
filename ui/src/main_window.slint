@@ -76,6 +76,7 @@ component ShotTile inherits Rectangle {
     in property <ShotRow> shot;
     in property <bool> copied;
     callback clicked();
+    callback remove();
     background: Theme.card;
     border-radius: Theme.radius-card;
     border-width: 1px;
@@ -107,6 +108,17 @@ component ShotTile inherits Rectangle {
     touch := TouchArea {
         clicked => {
             root.clicked();
+        }
+        // Inside the tile's TouchArea, so hovering it keeps the tile hovered
+        // and its click doesn't also copy.
+        if touch.has-hover: IconButton {
+            x: parent.width - self.width - 6px;
+            y: 6px;
+            icon: "close";
+            label: "Remove screenshot";
+            clicked => {
+                root.remove();
+            }
         }
     }
 }
@@ -323,6 +335,8 @@ export component MainWindow inherits Window {
     callback snip-area();
     callback open-captures-folder();
     callback copy-shot(string);
+    callback remove-clip(string);
+    callback remove-shot(string);
     callback show-more-shots();
     callback open-settings();
     // Keep awake, numbered as in the tray menu: 0 Off, then 1 + the index
@@ -931,12 +945,15 @@ export component MainWindow inherits Window {
                                 alignment: center;
                                 spacing: 2px;
                                 if clip.is-image: Text {
+                                    visible: !clip-touch.has-hover;
                                     text: clip.size;
                                     font-size: 11px;
                                     color: Theme.ink-2;
                                     horizontal-alignment: right;
                                 }
                                 Text {
+                                    // The remove button takes this spot on hover.
+                                    visible: !clip-touch.has-hover || copied-id == clip.id;
                                     text: copied-id == clip.id ? "Copied" : clip.age;
                                     font-size: 11px;
                                     color: copied-id == clip.id ? Theme.accent : Theme.ink-3;
@@ -947,6 +964,15 @@ export component MainWindow inherits Window {
                         clip-touch := TouchArea {
                             clicked => {
                                 copy-clip(clip.id);
+                            }
+                            if clip-touch.has-hover && copied-id != clip.id: IconButton {
+                                x: parent.width - self.width - 10px;
+                                y: (parent.height - self.height) / 2;
+                                icon: "close";
+                                label: "Remove";
+                                clicked => {
+                                    remove-clip(clip.id);
+                                }
                             }
                         }
                     }
@@ -1178,6 +1204,9 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     copy-shot(pair.left.id);
                                 }
+                                remove => {
+                                    remove-shot(pair.left.id);
+                                }
                             }
                             if pair.has-right: ShotTile {
                                 horizontal-stretch: 1;
@@ -1188,6 +1217,9 @@ export component MainWindow inherits Window {
                                 copied: copied-id == pair.right.id;
                                 clicked => {
                                     copy-shot(pair.right.id);
+                                }
+                                remove => {
+                                    remove-shot(pair.right.id);
                                 }
                             }
                             if !pair.has-right: Rectangle {
