@@ -40,6 +40,24 @@ pub fn reading(key: &str, stats: Option<&SystemStats>) -> Reading {
     }
 }
 
+/// Each stat's digit colour, so the bare numbers can be told apart, and
+/// the dot beside its toggle in Settings: Okabe-Ito sky blue, reddish
+/// purple and orange, which stay distinct under the common
+/// colour-blindnesses. Light taskbars get darker shades of the same three
+/// for contrast.
+pub fn ink(key: &str, light_taskbar: bool) -> [u8; 3] {
+    match (key, light_taskbar) {
+        ("cpu", false) => [0x56, 0xb4, 0xe9],
+        ("cpu", true) => [0x00, 0x62, 0x9b],
+        ("ram", false) => [0xcc, 0x79, 0xa7],
+        ("ram", true) => [0x9c, 0x3d, 0x74],
+        ("gpu", false) => [0xe6, 0x9f, 0x00],
+        ("gpu", true) => [0xa8, 0x50, 0x00],
+        (_, false) => [0xff; 3],
+        (_, true) => [0x1a; 3],
+    }
+}
+
 /// `{GUID}\rest` into the GUID (braces kept) and the rest; `None` for a
 /// plain path.
 pub fn split_known_folder(path: &str) -> Option<(&str, &str)> {
@@ -70,7 +88,7 @@ mod win32 {
     };
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 
-    use super::{reading, Reading, READOUTS};
+    use super::{ink, reading, Reading, READOUTS};
     use std::time::{Duration, Instant};
     use sys_monitor::SystemStats;
 
@@ -108,7 +126,7 @@ mod win32 {
                 .iter()
                 .filter_map(|&(key, _)| {
                     let icon = tray_icon::TrayIconBuilder::new()
-                        .with_icon(render("\u{2013}", light_taskbar()))
+                        .with_icon(render("\u{2013}", ink(key, light_taskbar())))
                         .build()
                         .ok()?;
                     let _ = icon.set_visible(false);
@@ -137,7 +155,7 @@ mod win32 {
                 }
                 let now = (reading(slot.key, stats), light);
                 if slot.drawn.as_ref() != Some(&now) {
-                    let _ = slot.icon.set_icon(Some(render(&now.0.text, light)));
+                    let _ = slot.icon.set_icon(Some(render(&now.0.text, ink(slot.key, light))));
                     if self.tips {
                         let _ = slot.icon.set_tooltip(Some(&now.0.tooltip));
                     }
@@ -183,10 +201,9 @@ mod win32 {
     /// `text` as a tray icon: antialiased Segoe UI, as large as fits the
     /// icon's width, its digits centred vertically. Drawn at the tray's
     /// real size so Windows never rescales the glyphs into a blur.
-    fn render(text: &str, light_taskbar: bool) -> tray_icon::Icon {
+    fn render(text: &str, ink: [u8; 3]) -> tray_icon::Icon {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
         let coverage = unsafe { draw_coverage(text, size) };
-        let ink: [u8; 3] = if light_taskbar { [0x1a; 3] } else { [0xff; 3] };
         let rgba = coverage
             .iter()
             .flat_map(|&alpha| [ink[0], ink[1], ink[2], alpha])

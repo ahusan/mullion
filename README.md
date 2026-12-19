@@ -32,8 +32,10 @@ KVMs that it shouldn't be assumed to work.
 - **Numbers on the taskbar.** CPU %, RAM % and GPU temperature sit next to
   the clock as live numbers, each in its own tray icon. On Windows 11 22H2
   and later Mullion keeps them out of the ^ overflow on first run; an icon
-  you hide yourself stays hidden. On Windows 10, drag them out once. Pick
-  which ones show under Settings → On the taskbar. They need System Monitor.
+  you hide yourself stays hidden. On Windows 10, drag them out once. Each
+  stat has its own colour (CPU blue, RAM purple, GPU orange), with the key
+  beside its toggle under Settings → On the taskbar, where you pick which
+  ones show. They need System Monitor.
 - **Hover card.** Resting the mouse on any Mullion icon shows a card with
   the stats chosen under Settings → Hover card. It never takes focus from
   the app you're in.
@@ -41,8 +43,9 @@ KVMs that it shouldn't be assumed to work.
   type to filter, ↑/↓ and Enter (or a click) to paste into the app you were
   in, Esc to close. Apps running as administrator refuse the paste, but the
   entry is still on the clipboard for Ctrl+V.
-- **Keep awake.** Right-click the tray icon → Keep awake → 30 minutes,
-  1 hour, 2 hours or until you turn it off. While it's on, the PC doesn't
+- **Keep awake.** The cup at the top of the panel turns it on until you
+  turn it off, and lights up with the time left while it runs. Right-click
+  the tray icon → Keep awake for 30 minutes, 1 hour or 2 hours. While it's on, the PC doesn't
   sleep and the screen stays on (no screen saver); the tooltip and hover
   card show the time left. It ends when Mullion quits, so a forgotten session
   can't outlive a restart. An IT policy that locks the PC after a set idle

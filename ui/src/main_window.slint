@@ -227,6 +227,8 @@ export component MainWindow inherits Window {
     in property <bool> show_capture;
     in property <bool> show_display_control;
     in property <bool> nothing_enabled;
+    // "on", "42 min left" and so on while Keep awake runs; empty when off.
+    in property <string> awake_status;
 
     in property <int> clipboard_count;
     in property <[ClipRow]> clips;
@@ -274,6 +276,8 @@ export component MainWindow inherits Window {
     callback snip-area();
     callback open-captures-folder();
     callback open-settings();
+    // Keep awake: on until turned off, or off. The tray menu has the timed choices.
+    callback toggle-awake();
     callback set-volume(int, float);
     callback toggle-mute(int, bool);
     callback set-hidden(string, bool);
@@ -314,6 +318,38 @@ export component MainWindow inherits Window {
                 color: Theme.ink;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+            }
+            // Keep awake, out where it's seen rather than only in the tray
+            // menu. Lit with its time left while on.
+            Rectangle {
+                height: 24px;
+                border-radius: 6px;
+                background: awake-status != "" ? Theme.accent-dim : awake-touch.has-hover ? Theme.button : transparent;
+                accessible-role: button;
+                accessible-label: awake-status != "" ? "Keep awake: " + awake-status + ". Click to turn off" : "Keep awake";
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: awake-status != "" ? 8px : 4px;
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            name: "awake";
+                            tint: awake-status != "" ? Theme.accent : Theme.ink-2;
+                        }
+                    }
+                    if awake-status != "": Text {
+                        text: awake-status == "on" ? "Awake" : awake-status;
+                        font-size: 11.5px;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+                awake-touch := TouchArea {
+                    clicked => {
+                        toggle-awake();
+                    }
+                }
             }
             Rectangle {
                 width: 24px;

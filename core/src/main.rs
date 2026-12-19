@@ -211,6 +211,28 @@ fn main() {
     }
 
     {
+        let keep_awake = keep_awake.clone();
+        let tray = tray.clone();
+        let window_weak = window.as_weak();
+        window.on_toggle_awake(move || {
+            let mut awake = keep_awake.borrow_mut();
+            let now = Instant::now();
+            // The tray menu's index: 0 for Off, 1 + the CHOICES index.
+            let choice = if awake.status(now).is_some() {
+                awake.stop();
+                0
+            } else {
+                awake.start(None, now);
+                1 + mullion_core::keep_awake::CHOICES.iter().position(|c| c.1.is_none()).unwrap_or(0)
+            };
+            tray.check_awake(choice);
+            if let Some(window) = window_weak.upgrade() {
+                window.set_awake_status(awake.status(now).unwrap_or_default().into());
+            }
+        });
+    }
+
+    {
         let registry = registry.clone();
         window.on_set_volume(move |pid, level| {
             if let Some(mixer) = registry
@@ -515,6 +537,10 @@ fn main() {
                 }
                 if keep_awake.borrow_mut().expire(Instant::now()) {
                     tray.check_awake(0);
+                }
+                if let Some(window) = window_weak.upgrade() {
+                    let status = keep_awake.borrow().status(Instant::now()).unwrap_or_default();
+                    window.set_awake_status(status.into());
                 }
                 let monitor_on = registry.borrow().is_running("sys_monitor");
                 let stats = current_stats(&registry.borrow());
@@ -1394,6 +1420,7 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
             key: (*key).into(),
             label: (*label).into(),
             enabled: settings.is_tray_readout_enabled(key),
+            dot: slint::Color::default(),
         })
         .collect();
     window.set_tray_readouts(Rc::new(slint::VecModel::from(readouts)).into());
@@ -1404,6 +1431,11 @@ fn refresh_settings_rows(window: &SettingsWindow, registry: &ModuleRegistry, set
             key: (*key).into(),
             label: (*label).into(),
             enabled: settings.is_taskbar_readout_enabled(key),
+            // Settings is always dark, so the dark-taskbar shade.
+            dot: {
+                let [r, g, b] = mullion_core::taskbar_readout::ink(key, false);
+                slint::Color::from_rgb_u8(r, g, b)
+            },
         })
         .collect();
     window.set_taskbar_readouts(Rc::new(slint::VecModel::from(taskbar)).into());

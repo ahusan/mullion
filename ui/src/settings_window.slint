@@ -20,6 +20,8 @@ export struct TrayReadoutRow {
     key: string,
     label: string,
     enabled: bool,
+    // The stat's colour on the taskbar; transparent where it has none.
+    dot: color,
 }
 
 export struct AccentRow {
@@ -46,6 +48,16 @@ component ReadoutCard inherits Card {
         HorizontalLayout {
             padding-top: 7px;
             padding-bottom: 7px;
+            spacing: 8px;
+            if readout.dot.alpha > 0: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: readout.dot;
+                }
+            }
             Text {
                 text: readout.label;
                 font-size: 12.5px;
