@@ -244,7 +244,10 @@ mod hotkey_tests {
         let manager = HotkeyManager::shared().unwrap();
         let _held = manager.register(chord.modifiers, chord.vkey, || {}).unwrap();
 
-        let mut capture = Capture::new(Settings::default(), chord);
+        // An output folder of its own: with none, `init` would merge the
+        // owner's real old captures folder into their Screenshots folder.
+        let output_dir = std::env::temp_dir().join(format!("mullion-capture-test-{}", std::process::id()));
+        let mut capture = Capture::new(Settings { output_dir: Some(output_dir) }, chord);
         assert!(capture.init().is_ok());
         assert!(capture.is_running());
         capture.shutdown();

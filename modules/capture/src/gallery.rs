@@ -53,13 +53,17 @@ impl Gallery {
                 while let Ok(more) = inbox.try_recv() {
                     limit = limit.max(more);
                 }
-                let (total, views, _) = refresh_once(&worker_dirs, &worker_index, limit);
-                let mut out = lock_or_recover(&worker_published);
-                if out.total != total || out.views != views {
-                    out.generation += 1;
-                    out.total = total;
-                    out.views = views;
-                }
+                let publish = |total: usize, views: &[ShotView]| {
+                    let mut out = lock_or_recover(&worker_published);
+                    if out.total != total || out.views != views {
+                        out.generation += 1;
+                        out.total = total;
+                        out.views = views.to_vec();
+                    }
+                };
+                // The listing shows at once; thumbnails follow when made.
+                let (total, views, _) = refresh_once(&worker_dirs, &worker_index, limit, &mut |t, v| publish(t, v));
+                publish(total, &views);
             }
         });
         Self { dirs, requests, published, index }
@@ -111,14 +115,33 @@ impl Gallery {
     }
 }
 
-/// One refresh: lists `dirs`, thumbnails any of the newest `limit` that
-/// lack one, and drops index entries for files that are gone. Returns the
-/// file count, the newest `limit` as tiles, and the whole listing. The
+/// One refresh: lists `dirs`, hands the file count and the newest `limit`
+/// as tiles (with the thumbnails already made) to `on_listed`, thumbnails
+/// any of them that lack one, and drops index entries for files that are
+/// gone. Returns the file count, the tiles, and the whole listing. The
 /// index is locked only around each lookup, never while decoding.
-pub(crate) fn refresh_once(dirs: &[PathBuf], index: &Mutex<ThumbIndex>, limit: usize) -> (usize, Vec<ShotView>, Vec<Shot>) {
+pub(crate) fn refresh_once(
+    dirs: &[PathBuf],
+    index: &Mutex<ThumbIndex>,
+    limit: usize,
+    on_listed: &mut dyn FnMut(usize, &[ShotView]),
+) -> (usize, Vec<ShotView>, Vec<Shot>) {
     let listed = list_shots(dirs);
+    let early: Vec<ShotView> = {
+        let index = lock_or_recover(index);
+        listed
+            .iter()
+            .take(limit)
+            .map(|shot| {
+                let key = cache_key(shot);
+                let thumb = index.hash(&key).map(|_| index.thumb_path(&key)).filter(|t| t.exists());
+                ShotView { path: shot.path.clone(), modified: shot.modified, thumb }
+            })
+            .collect()
+    };
+    on_listed(listed.len(), &early);
     let mut changed = false;
-    let mut views = Vec::with_capacity(limit.min(listed.len()));
+    let mut views = Vec::with_capacity(early.len());
     for shot in listed.iter().take(limit) {
         let key = cache_key(shot);
         let (known, thumb) = {
@@ -195,7 +218,14 @@ mod tests {
         let newest = png(&shots, "c.png", 30, 3_000);
         png(&shots, "b.png", 20, 2_000);
         let index = Mutex::new(ThumbIndex::load(thumbs.clone()));
-        let (total, views, listed) = refresh_once(std::slice::from_ref(&shots), &index, 2);
+        let mut early = None;
+        let (total, views, listed) =
+            refresh_once(std::slice::from_ref(&shots), &index, 2, &mut |total, views| early = Some((total, views.to_vec())));
+        // The listing goes out before any decoding, thumbnails still to come.
+        let (early_total, early_views) = early.expect("published before thumbnailing");
+        assert_eq!(early_total, 3);
+        assert_eq!(early_views.len(), 2);
+        assert!(early_views.iter().all(|v| v.thumb.is_none()));
         assert_eq!(total, 3);
         assert_eq!(listed.len(), 3);
         let names: Vec<_> = views.iter().map(|v| v.path.file_name().unwrap().to_owned()).collect();
@@ -214,7 +244,7 @@ mod tests {
         png(&shots, "old-same.png", 50, 9_000);
         png(&shots, "other.png", 60, 5_010);
         let index = Mutex::new(ThumbIndex::load(temp_dir("match-thumbs")));
-        refresh_once(std::slice::from_ref(&shots), &index, 0);
+        refresh_once(std::slice::from_ref(&shots), &index, 0, &mut |_, _| {});
         let indexed = list_shots(std::slice::from_ref(&shots)).into_iter().find(|s| s.path.ends_with("indexed.png")).unwrap();
         let hash = clipboard::image_codec::pixel_hash(&picture);
         index.lock().unwrap().insert(cache_key(&indexed), hash);

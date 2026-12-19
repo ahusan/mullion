@@ -282,21 +282,42 @@ pub fn screenshots_dir() -> Option<PathBuf> {
     }
 }
 
+/// How `recycle` deletes: to the Recycle Bin, without prompts or progress,
+/// except that a file which can't be recycled (a network folder, a full or
+/// disabled bin) asks before it's deleted for good rather than going
+/// silently.
+const RECYCLE_FLAGS: u16 = {
+    use windows::Win32::UI::Shell::{FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING};
+    (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0 | FOF_WANTNUKEWARNING.0) as u16
+};
+
 /// Sends `path` to the Recycle Bin, silently. True if it went.
 pub fn recycle(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::{
-        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW,
-    };
+    use windows::Win32::UI::Shell::{SHFileOperationW, FO_DELETE, SHFILEOPSTRUCTW};
     // pFrom is a list of paths, each NUL-terminated, ending in another NUL.
     let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
     from.extend([0, 0]);
     let mut op = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: PCWSTR(from.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+        fFlags: RECYCLE_FLAGS,
         ..Default::default()
     };
     unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+
+#[cfg(test)]
+mod recycle_tests {
+    use super::*;
+    use windows::Win32::UI::Shell::{FOF_ALLOWUNDO, FOF_WANTNUKEWARNING};
+
+    /// Where a file can't be recycled (a network folder, a full or
+    /// disabled bin), Windows deletes it for good unless asked to warn.
+    #[test]
+    fn recycling_never_deletes_for_good_without_asking() {
+        assert_ne!(RECYCLE_FLAGS & FOF_ALLOWUNDO.0 as u16, 0);
+        assert_ne!(RECYCLE_FLAGS & FOF_WANTNUKEWARNING.0 as u16, 0);
+    }
 }
