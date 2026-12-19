@@ -129,32 +129,66 @@ pub fn cpu_percent(prev: &CpuTimes, curr: &CpuTimes) -> f32 {
 pub struct MemInfo {
     pub total_kb: u64,
     pub available_kb: u64,
+    pub free_kb: u64,
 }
 
 impl MemInfo {
     pub fn used_kb(&self) -> u64 {
         self.total_kb.saturating_sub(self.available_kb)
     }
+
+    /// Memory Linux could hand back at once - mostly files it kept after
+    /// reading them. Defined as available minus free, so used + cache +
+    /// free is exactly the total.
+    pub fn cache_kb(&self) -> u64 {
+        self.available_kb.saturating_sub(self.free_kb)
+    }
 }
 
 pub fn parse_proc_meminfo(content: &str) -> Option<MemInfo> {
     let mut total_kb = None;
     let mut available_kb = None;
+    let mut free_kb = None;
     for line in content.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
             total_kb = parse_kb_value(rest);
         } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
             available_kb = parse_kb_value(rest);
+        } else if let Some(rest) = line.strip_prefix("MemFree:") {
+            free_kb = parse_kb_value(rest);
         }
     }
+    let available_kb = available_kb.unwrap_or(0);
     Some(MemInfo {
         total_kb: total_kb?,
-        available_kb: available_kb.unwrap_or(0),
+        available_kb,
+        // No MemFree line: count none of the available memory as cache.
+        free_kb: free_kb.unwrap_or(available_kb),
     })
 }
 
 fn parse_kb_value(rest: &str) -> Option<u64> {
     rest.split_whitespace().next()?.parse().ok()
+}
+
+/// Whether `.wslconfig` sets `autoMemoryReclaim=dropCache`, which frees
+/// the cache whenever the VM goes idle. WSL reads it only under
+/// `[experimental]`; the same key under `[wsl2]` is silently ignored.
+pub fn drops_cache_on_idle(wslconfig: &str) -> bool {
+    let mut section = String::new();
+    for line in wslconfig.lines().map(str::trim) {
+        if line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.trim().to_ascii_lowercase();
+        } else if let Some((key, value)) = line.split_once('=') {
+            if section == "experimental" && key.trim().eq_ignore_ascii_case("autoMemoryReclaim") {
+                return value.trim().eq_ignore_ascii_case("dropCache");
+            }
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -284,6 +318,23 @@ mod tests {
         assert_eq!(mem.total_kb, 16384000);
         assert_eq!(mem.available_kb, 8192000);
         assert_eq!(mem.used_kb(), 8192000);
+        assert_eq!(mem.cache_kb(), 6144000);
+        assert_eq!(mem.used_kb() + mem.cache_kb() + mem.free_kb, mem.total_kb);
+    }
+
+    #[test]
+    fn finds_drop_cache_only_under_experimental() {
+        assert!(drops_cache_on_idle("[wsl2]\nmemory=8GB\n\n[experimental]\nautoMemoryReclaim = dropcache\n"));
+        assert!(!drops_cache_on_idle("[experimental]\nautoMemoryReclaim=gradual\n"));
+        assert!(!drops_cache_on_idle("[wsl2]\nautoMemoryReclaim=dropCache\n"));
+        assert!(!drops_cache_on_idle("[experimental]\n# autoMemoryReclaim=dropCache\n"));
+        assert!(!drops_cache_on_idle(""));
+    }
+
+    #[test]
+    fn meminfo_without_memfree_reports_no_cache() {
+        let mem = parse_proc_meminfo("MemTotal: 100 kB\nMemAvailable: 40 kB\n").unwrap();
+        assert_eq!(mem.cache_kb(), 0);
     }
 
     #[test]

@@ -160,6 +160,18 @@ export struct WslDistroRow {
     cpu_fill: string,
 }
 
+// The WSL VM's memory, shared by every running distro. total-gb is 0
+// until a distro has been read; windows-gb is -1 when unknown.
+export struct WslMemoryRow {
+    windows_gb: float,
+    total_gb: float,
+    used_gb: float,
+    cache_gb: float,
+    free_gb: float,
+    freeing: bool,
+    drops_cache_on_idle: bool,
+}
+
 export struct DisplayRow {
     id: int,
     name: string,
@@ -171,6 +183,29 @@ export struct DisplayRow {
 }
 
 // "Brightness" over a thick slider with its % beside it (Display tab).
+// One line of the Keep awake menu.
+component AwakeMenuItem inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 26px;
+    border-radius: 5px;
+    background: touch.has-hover ? Theme.highlight : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    Text {
+        x: 8px;
+        text: root.text;
+        font-size: 12px;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 component LabeledSlider inherits VerticalLayout {
     in property <string> label;
     in property <string> icon;
@@ -229,6 +264,8 @@ export component MainWindow inherits Window {
     in property <bool> nothing_enabled;
     // "on", "42 min left" and so on while Keep awake runs; empty when off.
     in property <string> awake_status;
+    // Keep awake's lengths ("30 minutes" ... "Until I turn it off"), from core.
+    in property <[string]> awake_choices;
 
     in property <int> clipboard_count;
     in property <[ClipRow]> clips;
@@ -246,6 +283,7 @@ export component MainWindow inherits Window {
     in-out property <bool> master_muted;
     in property <SystemStatsRow> system_stats;
     in property <[WslDistroRow]> wsl_distros;
+    in property <WslMemoryRow> wsl_memory;
     in property <string> last_capture_path;
     in property <[DisplayRow]> displays;
 
@@ -276,14 +314,17 @@ export component MainWindow inherits Window {
     callback snip-area();
     callback open-captures-folder();
     callback open-settings();
-    // Keep awake: on until turned off, or off. The tray menu has the timed choices.
-    callback toggle-awake();
+    // Keep awake, numbered as in the tray menu: 0 Off, then 1 + the index
+    // into awake-choices.
+    callback set-awake(int);
     callback set-volume(int, float);
     callback toggle-mute(int, bool);
     callback set-hidden(string, bool);
     callback copy-clip(string);
     callback clip-query-edited();
     callback clear-clips();
+    callback free-wsl-cache();
+    callback open-wslconfig();
     callback set-display-brightness(int, float);
     callback set-display-contrast(int, float);
 
@@ -320,13 +361,14 @@ export component MainWindow inherits Window {
                 horizontal-stretch: 1;
             }
             // Keep awake, out where it's seen rather than only in the tray
-            // menu. Lit with its time left while on.
+            // menu. A click asks for how long; lit with the time left (or
+            // "Awake" until turned off) while on.
             Rectangle {
                 height: 24px;
                 border-radius: 6px;
                 background: awake-status != "" ? Theme.accent-dim : awake-touch.has-hover ? Theme.button : transparent;
                 accessible-role: button;
-                accessible-label: awake-status != "" ? "Keep awake: " + awake-status + ". Click to turn off" : "Keep awake";
+                accessible-label: awake-status != "" ? "Keep awake: " + awake-status : "Keep awake";
                 HorizontalLayout {
                     padding-left: 4px;
                     padding-right: awake-status != "" ? 8px : 4px;
@@ -347,7 +389,43 @@ export component MainWindow inherits Window {
                 }
                 awake-touch := TouchArea {
                     clicked => {
-                        toggle-awake();
+                        awake-menu.show();
+                    }
+                }
+                awake-menu := PopupWindow {
+                    x: parent.width - self.width;
+                    y: parent.height + 4px;
+                    width: 170px;
+                    Rectangle {
+                        background: Theme.solid-bg;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Theme.panel-border;
+                    }
+                    VerticalLayout {
+                        padding: 4px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            height: 22px;
+                            Text {
+                                text: "Keep awake for";
+                                font-size: 11px;
+                                color: Theme.ink-3;
+                                vertical-alignment: center;
+                            }
+                        }
+                        for label[i] in awake-choices: AwakeMenuItem {
+                            text: label;
+                            clicked => {
+                                set-awake(i + 1);
+                            }
+                        }
+                        if awake-status != "": AwakeMenuItem {
+                            text: "Turn off";
+                            clicked => {
+                                set-awake(0);
+                            }
+                        }
                     }
                 }
             }
@@ -874,7 +952,85 @@ export component MainWindow inherits Window {
                         detail: "No distros running";
                     }
 
-                    // The same cards as the PC above: CPU | Memory, then Disk.
+                    // Memory once for the VM, which every distro shares:
+                    // what it holds in Windows, split into what programs
+                    // use and the file cache that can be handed back.
+                    if wsl-memory.total-gb > 0: VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel {
+                            text: "WSL";
+                            detail: "Memory";
+                        }
+                        Card {
+                            spacing: 6px;
+                            CardHeader {
+                                label: "Memory";
+                                detail: wsl-memory.windows-gb >= 0 ? "Task Manager shows " + Math.round(wsl-memory.windows-gb * 10) / 10 + " GB" : "";
+                            }
+                            Metric {
+                                value: Math.round(wsl-memory.used-gb * 10) / 10;
+                                suffix: "GB in use of " + Math.round(wsl-memory.total-gb);
+                            }
+                            // In use, then cache, over the track for free.
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.bar-track;
+                                clip: true;
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * clamp(wsl-memory.used-gb / wsl-memory.total-gb, 0, 1);
+                                    background: Theme.accent;
+                                }
+                                Rectangle {
+                                    x: parent.width * clamp(wsl-memory.used-gb / wsl-memory.total-gb, 0, 1);
+                                    width: parent.width * clamp(wsl-memory.cache-gb / wsl-memory.total-gb, 0, 1);
+                                    background: Theme.accent-dim;
+                                }
+                            }
+                            Text {
+                                text: "In use " + Math.round(wsl-memory.used-gb * 10) / 10 + " GB \u{b7} Cache " + Math.round(wsl-memory.cache-gb * 10) / 10 + " GB \u{b7} Free " + Math.round(wsl-memory.free-gb * 10) / 10 + " GB";
+                                font-size: 11px;
+                                color: Theme.ink-3;
+                            }
+                            // Wrapped text gets the card's full width: beside
+                            // a button, Slint can't size its height and it
+                            // spills over the card. The buttons share a row.
+                            if wsl-memory.cache-gb >= 1 || wsl-memory.freeing: Text {
+                                text: "Cache is files Linux kept after reading them. Freeing it is safe: running programs keep their memory.";
+                                font-size: 11px;
+                                color: Theme.ink-2;
+                                wrap: word-wrap;
+                            }
+                            if !wsl-memory.drops-cache-on-idle: Text {
+                                text: "To free it on its own when idle, set autoMemoryReclaim=dropCache under [experimental] in .wslconfig. It applies after wsl --shutdown, which stops everything in WSL.";
+                                font-size: 11px;
+                                color: Theme.ink-3;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 6px;
+                                if !wsl-memory.drops-cache-on-idle: TextButton {
+                                    text: "Open .wslconfig";
+                                    clicked => {
+                                        open-wslconfig();
+                                    }
+                                }
+                                if wsl-memory.cache-gb >= 1 || wsl-memory.freeing: TextButton {
+                                    text: wsl-memory.freeing ? "Freeing\u{2026}" : "Free cache";
+                                    enabled: !wsl-memory.freeing;
+                                    clicked => {
+                                        if !wsl-memory.freeing {
+                                            free-wsl-cache();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Per distro: CPU | Disk.
                     for distro in wsl-distros: VerticalLayout {
                         spacing: 6px;
 
@@ -903,14 +1059,13 @@ export component MainWindow inherits Window {
                             Card {
                                 horizontal-stretch: 1;
                                 spacing: 2px;
-                                property <float> fraction: distro.ram-total-mb > 0 ? distro.ram-used-mb / distro.ram-total-mb : 0;
                                 CardHeader {
-                                    label: "Memory";
-                                    detail: Math.round(fraction * 100) + "%";
+                                    label: "Disk";
+                                    detail: "";
                                 }
                                 Metric {
-                                    value: Math.round(distro.ram-used-mb / 1024 * 10) / 10;
-                                    suffix: "of " + Math.round(distro.ram-total-mb / 1024) + " GB";
+                                    value: Math.round(distro.disk-used-gb);
+                                    suffix: "of " + Math.round(distro.disk-total-gb) + " GB";
                                 }
                                 // Sits the bar on the card's foot, level with
                                 // the CPU sparkline beside it.
@@ -918,23 +1073,8 @@ export component MainWindow inherits Window {
                                     vertical-stretch: 1;
                                 }
                                 Bar {
-                                    value: fraction;
+                                    value: distro.disk-total-gb > 0 ? distro.disk-used-gb / distro.disk-total-gb : 0;
                                 }
-                            }
-                        }
-
-                        Card {
-                            spacing: 2px;
-                            CardHeader {
-                                label: "Disk";
-                                detail: "";
-                            }
-                            Metric {
-                                value: Math.round(distro.disk-used-gb);
-                                suffix: "of " + Math.round(distro.disk-total-gb) + " GB used";
-                            }
-                            Bar {
-                                value: distro.disk-total-gb > 0 ? distro.disk-used-gb / distro.disk-total-gb : 0;
                             }
                         }
                     }

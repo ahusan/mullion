@@ -6,11 +6,13 @@ mod stats;
 mod poller;
 
 #[cfg(windows)]
-pub use poller::DistroStats;
+pub use poller::{DistroStats, VmInfo};
 pub use stats::{parse_wsl_list, DistroInfo};
 #[cfg(windows)]
 use stats::record_cpu_history;
 
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 use std::sync::{Arc, Mutex};
 #[cfg(windows)]
@@ -23,6 +25,11 @@ pub struct WslMonitor {
     #[cfg(windows)]
     stats: Arc<Mutex<Vec<poller::DistroStats>>>,
     #[cfg(windows)]
+    vm: Arc<Mutex<poller::VmInfo>>,
+    /// A "Free cache" run is under way.
+    #[cfg(windows)]
+    freeing: Arc<AtomicBool>,
+    #[cfg(windows)]
     poller: Option<poller::PollerHandle>,
     #[cfg(not(windows))]
     running: bool,
@@ -34,6 +41,10 @@ impl WslMonitor {
             settings,
             #[cfg(windows)]
             stats: Arc::new(Mutex::new(Vec::new())),
+            #[cfg(windows)]
+            vm: Arc::new(Mutex::new(poller::VmInfo::default())),
+            #[cfg(windows)]
+            freeing: Arc::new(AtomicBool::new(false)),
             #[cfg(windows)]
             poller: None,
             #[cfg(not(windows))]
@@ -56,6 +67,40 @@ impl WslMonitor {
     pub fn current(&self) -> Vec<poller::DistroStats> {
         mullion_module_api::lock_or_recover(&self.stats).clone()
     }
+
+    #[cfg(windows)]
+    pub fn vm(&self) -> VmInfo {
+        mullion_module_api::lock_or_recover(&self.vm).clone()
+    }
+
+    #[cfg(windows)]
+    pub fn freeing(&self) -> bool {
+        self.freeing.load(Ordering::Relaxed)
+    }
+
+    /// Frees the VM's file cache in the background (a couple of seconds);
+    /// `freeing` is true until it's done. Does nothing with no distro
+    /// running, or while a run is already under way.
+    #[cfg(windows)]
+    pub fn free_cache(&self) {
+        let Some(distro) = self.current().into_iter().next().map(|d| d.name) else { return };
+        if self.freeing.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let freeing = self.freeing.clone();
+        std::thread::spawn(move || {
+            poller::drop_caches(&distro);
+            freeing.store(false, Ordering::Relaxed);
+        });
+    }
+
+    /// Opens `.wslconfig` in Notepad, which offers to create it if missing.
+    #[cfg(windows)]
+    pub fn open_wslconfig(&self) {
+        if let Some(path) = poller::wslconfig_path() {
+            let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
+        }
+    }
 }
 
 impl Module for WslMonitor {
@@ -77,6 +122,7 @@ impl Module for WslMonitor {
         }
         self.poller = Some(poller::spawn(
             self.stats.clone(),
+            self.vm.clone(),
             Duration::from_secs(self.settings.poll_interval_secs),
         ));
         Ok(())

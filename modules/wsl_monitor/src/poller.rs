@@ -28,6 +28,8 @@ pub struct DistroStats {
     pub name: String,
     pub cpu_percent: f32,
     pub ram_used_kb: u64,
+    /// Files Linux kept in memory after reading them; see `MemInfo::cache_kb`.
+    pub ram_cache_kb: u64,
     pub ram_total_kb: u64,
     pub disk_used_bytes: u64,
     pub disk_total_bytes: u64,
@@ -49,9 +51,23 @@ impl PollerHandle {
     }
 }
 
-pub fn spawn(stats: Arc<Mutex<Vec<DistroStats>>>, poll_interval: Duration) -> PollerHandle {
+/// The VM as Windows sees it, rather than from inside a distro.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VmInfo {
+    /// vmmemWSL's working set: the figure Task Manager shows. `None` when
+    /// it can't be read, or on WSL builds whose VM is the shared `vmmem`.
+    pub windows_bytes: Option<u64>,
+    /// `.wslconfig` already frees the cache on idle; see `drops_cache_on_idle`.
+    pub drops_cache_on_idle: bool,
+}
+
+pub fn spawn(
+    stats: Arc<Mutex<Vec<DistroStats>>>,
+    vm: Arc<Mutex<VmInfo>>,
+    poll_interval: Duration,
+) -> PollerHandle {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let join = std::thread::spawn(move || run(stats, stop_rx, poll_interval));
+    let join = std::thread::spawn(move || run(stats, vm, stop_rx, poll_interval));
     PollerHandle {
         stop_tx,
         join: Some(join),
@@ -60,6 +76,7 @@ pub fn spawn(stats: Arc<Mutex<Vec<DistroStats>>>, poll_interval: Duration) -> Po
 
 fn run(
     stats: Arc<Mutex<Vec<DistroStats>>>,
+    vm: Arc<Mutex<VmInfo>>,
     stop_rx: mpsc::Receiver<()>,
     poll_interval: Duration,
 ) {
@@ -87,6 +104,12 @@ fn run(
             );
         }
         *lock_or_recover(&stats) = snapshot;
+        *lock_or_recover(&vm) = VmInfo {
+            windows_bytes: vmmem_working_set(),
+            drops_cache_on_idle: wslconfig_path()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .is_some_and(|text| crate::stats::drops_cache_on_idle(&text)),
+        };
 
         match stop_rx.recv_timeout(poll_interval) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
@@ -136,11 +159,78 @@ fn poll_distro(name: &str, previous_cpu: &mut HashMap<String, CpuTimes>) -> Opti
         name: name.to_string(),
         cpu_percent: cpu,
         ram_used_kb: mem.used_kb(),
+        ram_cache_kb: mem.cache_kb(),
         ram_total_kb: mem.total_kb,
         disk_used_bytes: disk.used_bytes,
         disk_total_bytes: disk.total_bytes,
         cpu_history: Vec::new(),
     })
+}
+
+/// Writes out pending data, then drops the page cache and compacts memory,
+/// so the VM returns the freed pages to Windows over the next ~20s. Runs
+/// in `distro` (any running one: they share the VM's kernel) so it never
+/// boots a stopped one. Running programs' own memory is untouched.
+pub fn drop_caches(distro: &str) {
+    let _ = run_wsl([
+        "-d",
+        distro,
+        "-u",
+        "root",
+        "-e",
+        "sh",
+        "-c",
+        "sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory",
+    ]);
+}
+
+/// `%USERPROFILE%\.wslconfig`, where WSL reads its VM settings.
+pub fn wslconfig_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE").map(|home| std::path::Path::new(&home).join(".wslconfig"))
+}
+
+/// vmmemWSL's working set, from the system's process list - the source
+/// Task Manager uses. Opening the process itself to ask is refused: it's
+/// a minimal process that hosts the VM.
+fn vmmem_working_set() -> Option<u64> {
+    use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
+    use windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
+
+    // The list's size isn't known up front: grow until it fits. u64s keep
+    // the buffer aligned for the entries read out of it.
+    let mut buffer = vec![0u64; 64 * 1024];
+    loop {
+        let mut needed = 0u32;
+        let bytes = (buffer.len() * 8) as u32;
+        let status = unsafe {
+            NtQuerySystemInformation(SystemProcessInformation, buffer.as_mut_ptr().cast(), bytes, &mut needed)
+        };
+        if status.is_ok() {
+            break;
+        }
+        if needed <= bytes {
+            return None; // a failure other than "buffer too small"
+        }
+        buffer.resize(needed as usize / 8 + 8 * 1024, 0);
+    }
+
+    let mut offset = 0usize;
+    loop {
+        // SAFETY: the OS wrote a chain of entries into the buffer, each at
+        // `offset` and linked by NextEntryOffset, the last one being 0.
+        let entry = unsafe { &*buffer.as_ptr().cast::<u8>().add(offset).cast::<SYSTEM_PROCESS_INFORMATION>() };
+        let name = &entry.ImageName;
+        if !name.Buffer.is_null() {
+            let units = unsafe { std::slice::from_raw_parts(name.Buffer.0, name.Length as usize / 2) };
+            if String::from_utf16_lossy(units).eq_ignore_ascii_case("vmmemWSL") {
+                return Some(entry.WorkingSetSize as u64);
+            }
+        }
+        if entry.NextEntryOffset == 0 {
+            return None;
+        }
+        offset += entry.NextEntryOffset as usize;
+    }
 }
 
 fn run_wsl<const N: usize>(args: [&str; N]) -> Option<Vec<u8>> {

@@ -43,9 +43,10 @@ KVMs that it shouldn't be assumed to work.
   type to filter, ↑/↓ and Enter (or a click) to paste into the app you were
   in, Esc to close. Apps running as administrator refuse the paste, but the
   entry is still on the clipboard for Ctrl+V.
-- **Keep awake.** The cup at the top of the panel turns it on until you
-  turn it off, and lights up with the time left while it runs. Right-click
-  the tray icon → Keep awake for 30 minutes, 1 hour or 2 hours. While it's on, the PC doesn't
+- **Keep awake.** Click the cup at the top of the panel (or right-click the
+  tray icon → Keep awake) and pick 30 minutes, 1 hour, 2 hours or until you
+  turn it off. The cup lights up with the time left, or "Awake" when it runs
+  until turned off; click it again to change or turn it off. While it's on, the PC doesn't
   sleep and the screen stays on (no screen saver); the tooltip and hover
   card show the time left. It ends when Mullion quits, so a forgotten session
   can't outlive a restart. An IT policy that locks the PC after a set idle

@@ -8,5 +8,8 @@ license.workspace = true
 mullion-module-api = { path = "../../module-api" }
 serde = { version = "1.0.229", features = ["derive"] }
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Wdk_System_SystemInformation", "Win32_Foundation", "Win32_System_WindowsProgramming"] }
+
 [dev-dependencies]
 toml = "1.1.4"

@@ -214,20 +214,14 @@ fn main() {
         let keep_awake = keep_awake.clone();
         let tray = tray.clone();
         let window_weak = window.as_weak();
-        window.on_toggle_awake(move || {
+        let labels: Vec<slint::SharedString> =
+            mullion_core::keep_awake::CHOICES.iter().map(|(label, _)| (*label).into()).collect();
+        window.set_awake_choices(Rc::new(slint::VecModel::from(labels)).into());
+        window.on_set_awake(move |choice| {
             let mut awake = keep_awake.borrow_mut();
-            let now = Instant::now();
-            // The tray menu's index: 0 for Off, 1 + the CHOICES index.
-            let choice = if awake.status(now).is_some() {
-                awake.stop();
-                0
-            } else {
-                awake.start(None, now);
-                1 + mullion_core::keep_awake::CHOICES.iter().position(|c| c.1.is_none()).unwrap_or(0)
-            };
-            tray.check_awake(choice);
+            set_awake(&mut awake, &tray, choice as usize);
             if let Some(window) = window_weak.upgrade() {
-                window.set_awake_status(awake.status(now).unwrap_or_default().into());
+                window.set_awake_status(awake.status(Instant::now()).unwrap_or_default().into());
             }
         });
     }
@@ -309,6 +303,24 @@ fn main() {
         window.on_clip_query_edited(move || {
             if let Some(window) = window_weak.upgrade() {
                 refresh_clips(&window, &models, &registry.borrow());
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_free_wsl_cache(move || {
+            if let Some(monitor) = registry.borrow().get_as::<wsl_monitor::WslMonitor>("wsl_monitor") {
+                monitor.free_cache();
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        window.on_open_wslconfig(move || {
+            if let Some(monitor) = registry.borrow().get_as::<wsl_monitor::WslMonitor>("wsl_monitor") {
+                monitor.open_wslconfig();
             }
         });
     }
@@ -426,12 +438,7 @@ fn main() {
             move || {
                 while let Ok(event) = tray_menu::menu_event_receiver().try_recv() {
                     if let Some(choice) = tray.awake_choice(&event.id.0) {
-                        let mut awake = keep_awake.borrow_mut();
-                        match choice.checked_sub(1).map(|i| mullion_core::keep_awake::CHOICES[i].1) {
-                            Some(length) => awake.start(length, Instant::now()),
-                            None => awake.stop(),
-                        }
-                        tray.check_awake(choice);
+                        set_awake(&mut keep_awake.borrow_mut(), &tray, choice);
                     } else if event.id.0 == quit_id {
                         slint::quit_event_loop().ok();
                     } else if event.id.0 == show_id {
@@ -1784,6 +1791,38 @@ fn app_icon(exe_path: &str) -> Option<slint::Image> {
 /// per-module `show_*` flags that control whether its tile is visible at
 /// all. Modules without a dashboard tile (window_snap, switcher) never
 /// appear here - they're Settings-only.
+/// Keep awake choice `choice`, numbered as the tray menu is: 0 for Off,
+/// then 1 + the index into `keep_awake::CHOICES`. Ticks it in the tray
+/// menu too, whichever of the menu and the panel picked it.
+fn set_awake(awake: &mut KeepAwake, tray: &tray_menu::TrayMenu, choice: usize) {
+    match choice.checked_sub(1).and_then(|i| mullion_core::keep_awake::CHOICES.get(i)) {
+        Some(&(_, length)) => awake.start(length, Instant::now()),
+        None => awake.stop(),
+    }
+    tray.check_awake(choice);
+}
+
+/// The VM's memory from the first running distro: they share one kernel,
+/// so every distro reports the same figures.
+fn wsl_memory_row(monitor: &wsl_monitor::WslMonitor) -> WslMemoryRow {
+    const KIB_PER_GIB: f32 = 1024.0 * 1024.0;
+    let vm = monitor.vm();
+    let mut row = WslMemoryRow {
+        windows_gb: vm.windows_bytes.map_or(-1.0, |b| (b as f64 / GIB) as f32),
+        freeing: monitor.freeing(),
+        drops_cache_on_idle: vm.drops_cache_on_idle,
+        ..Default::default()
+    };
+    if let Some(d) = monitor.current().into_iter().next() {
+        let free_kb = d.ram_total_kb.saturating_sub(d.ram_used_kb + d.ram_cache_kb);
+        row.total_gb = d.ram_total_kb as f32 / KIB_PER_GIB;
+        row.used_gb = d.ram_used_kb as f32 / KIB_PER_GIB;
+        row.cache_gb = d.ram_cache_kb as f32 / KIB_PER_GIB;
+        row.free_gb = free_kb as f32 / KIB_PER_GIB;
+    }
+    row
+}
+
 fn refresh_dashboard(
     window: &MainWindow,
     models: &DashboardModels,
@@ -1945,6 +1984,7 @@ fn refresh_dashboard(
                 })
                 .collect();
             window.set_wsl_distros(Rc::new(slint::VecModel::from(rows)).into());
+            window.set_wsl_memory(wsl_memory_row(monitor));
         }
     }
 
