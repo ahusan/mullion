@@ -19,7 +19,7 @@ jobs:
     # (MSVC) that nothing actually ships.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install the mingw cross toolchain
         run: |
@@ -67,7 +67,7 @@ jobs:
     name: Icon is reproducible
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Regenerate and compare
         # The .ico is committed but generated; this catches the generator and
         # the committed artwork drifting apart.
