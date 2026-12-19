@@ -344,16 +344,16 @@
         <div class="tour-panel" role="tabpanel" id="p-clip" aria-labelledby="t-clip">
           <div class="tour-copy">
             <h3>Copy it once, paste it whenever.</h3>
-            <p>Your last 200 copies, text and images, kept across restarts. Type to search, click one to put it back on the clipboard. Copies a password manager marks private are never recorded.</p>
+            <p>Your last 200 copies, text and images, kept across restarts. Type to search, click one to put it back on the clipboard, or hover it and click ✕ to remove just that one. Copies a password manager marks private are never recorded.</p>
           </div>
-          <div class="tour-shot"><img src="img/panel-clipboard.png" width="575" height="775" alt="The clipboard tab: a search box above recent text and image copies" loading="lazy"></div>
+          <div class="tour-shot"><img src="img/panel-clipboard.png" width="575" height="775" alt="The clipboard tab: a search box above recent text and image copies, one row hovered with its remove button" loading="lazy"></div>
         </div>
         <div class="tour-panel" role="tabpanel" id="p-shots" aria-labelledby="t-shots">
           <div class="tour-copy">
-            <h3>The snip from an hour ago, one click away.</h3>
-            <p>Every Win+Shift+S snip lands in a grid. Click one and it's on your clipboard again. Full-screen captures go to a PNG and the clipboard by hotkey.</p>
+            <h3>Every screenshot you've taken, one click away.</h3>
+            <p>The tab shows your Screenshots folder, newest first: Win+Shift+S snips, Win+PrtScn shots and Mullion's own full-screen captures, which save there too. Click one and it's on your clipboard again. Hover and click ✕ to send it to the Recycle Bin, along with its clipboard copy.</p>
           </div>
-          <div class="tour-shot"><img src="img/panel-screenshots.png" width="575" height="775" alt="The screenshots tab: Snip area and Full screen buttons above a grid of recent snips" loading="lazy"></div>
+          <div class="tour-shot"><img src="img/panel-screenshots.png" width="575" height="775" alt="The screenshots tab: Snip area and Full screen buttons above the Screenshots folder in a grid, newest first, one tile hovered with its remove button" loading="lazy"></div>
         </div>
         <div class="tour-panel" role="tabpanel" id="p-sys" aria-labelledby="t-sys">
           <div class="tour-copy">
@@ -406,7 +406,7 @@
       <h2>All eight, each with its own switch.</h2>
       <ul class="modules">
         <li><h3>Clipboard history</h3><span class="state">On</span><p>The last 200 copies, text and images, searchable and kept across restarts.</p></li>
-        <li><h3>Screenshots</h3><span class="state">On</span><p>Recent snips in a grid, one click to copy again. Full-screen capture by hotkey.</p></li>
+        <li><h3>Screenshots</h3><span class="state">On</span><p>Your Screenshots folder in a grid, one click to copy again. Full-screen capture by hotkey.</p></li>
         <li><h3>Volume mixer</h3><span class="state">On</span><p>Master volume plus every app that's playing sound, with its icon.</p></li>
         <li><h3>System monitor</h3><span class="state">On</span><p>CPU, GPU, memory, network and disk, each with a live graph, plus live numbers on the taskbar.</p></li>
         <li><h3>Window snapping</h3><span class="state">On</span><p>Snap a window to the left, right, top or bottom half with a hotkey.</p></li>
@@ -431,7 +431,7 @@
         </div>
         <div>
           <dt>Quick paste</dt>
-          <dd><span class="ui-btn">Ctrl+Alt+Win+V</span> opens your clipboard history at the mouse. Type to filter, press Enter, and it pastes into the app you were in.<img src="img/quick-paste.png" width="475" height="525" alt="The quick paste popup: a search box above recent copies, the newest highlighted, with an image copy among the text" loading="lazy"></dd>
+          <dd><span class="ui-btn">Ctrl+Alt+Win+V</span> opens your clipboard history at the mouse. Type to filter, press Enter, and it pastes into the app you were in. Delete removes the highlighted one.<img src="img/quick-paste.png" width="475" height="525" alt="The quick paste popup: a search box above recent copies, the newest highlighted, with an image copy among the text" loading="lazy"></dd>
         </div>
         <div>
           <dt>Keep awake</dt>
@@ -485,12 +485,12 @@
       <ol class="steps">
         <li>
           <h3>Download the installer</h3>
-          <p>Get <span class="path">Mullion-Setup-0.3.0.exe</span> from the latest GitHub release, built from a tagged commit by GitHub Actions.</p>
+          <p>Get <span class="path">Mullion-Setup-0.4.0.exe</span> from the latest GitHub release, built from a tagged commit by GitHub Actions.</p>
         </li>
         <li>
           <h3>Check the checksum</h3>
           <p>Optional. Each release has a <code>.sha256</code> file next to the installer. Compare it with:</p>
-          <pre><code>Get-FileHash .\Mullion-Setup-0.3.0.exe</code></pre>
+          <pre><code>Get-FileHash .\Mullion-Setup-0.4.0.exe</code></pre>
         </li>
         <li>
           <h3>Get past SmartScreen</h3>
