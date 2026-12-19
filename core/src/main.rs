@@ -27,8 +27,16 @@ struct DashboardModels {
     /// What `clips` was last built from: history generation, search query,
     /// and when (so the "2m ago" labels move on).
     clips_built: Rc<RefCell<Option<(u64, String, Instant)>>>,
-    /// The image entries, two to a row, for the Screenshots tab.
+    /// The Screenshots folder's newest files, two to a row.
     shots: Rc<slint::VecModel<ShotPair>>,
+    /// What `shots` was last built from: gallery generation, tile limit,
+    /// and when (so the ages move on).
+    shots_built: Rc<Cell<Option<(u64, i32, Instant)>>>,
+    /// When the gallery was last asked to re-read the folder; cleared as
+    /// the panel opens so it reads it at once.
+    shots_asked: Rc<Cell<Option<Instant>>>,
+    /// Decoded screenshot thumbnails by thumbnail path.
+    shot_thumbs: Rc<RefCell<std::collections::HashMap<std::path::PathBuf, slint::Image>>>,
     /// Decoded thumbnails by entry id: Slint's own cache holds ~20, so
     /// without this every rebuild re-reads up to 200 PNGs.
     thumbs: Rc<RefCell<std::collections::HashMap<u64, slint::Image>>>,
@@ -43,7 +51,7 @@ const PANEL_TABS: &[(i32, &[&str], &str, &str)] = &[
     (0, &["sys_monitor", "wsl_monitor"], "chart", "System"),
     (1, &["volume_mixer"], "vol", "Volume"),
     (2, &["clipboard"], "clip", "Clipboard"),
-    (3, &["capture", "clipboard"], "cam", "Screenshots"),
+    (3, &["capture"], "cam", "Screenshots"),
     (5, &["display_control"], "sun", "Display"),
 ];
 
@@ -283,16 +291,34 @@ fn main() {
                     return;
                 }
             }
-            let Some(window) = window_weak.upgrade() else { return };
-            window.set_copied_id(id.clone());
-            let window_weak = window_weak.clone();
-            slint::Timer::single_shot(Duration::from_millis(1200), move || {
-                if let Some(window) = window_weak.upgrade() {
-                    if window.get_copied_id() == id {
-                        window.set_copied_id("".into());
-                    }
-                }
-            });
+            if let Some(window) = window_weak.upgrade() {
+                flash_copied(&window, id);
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        let window_weak = window.as_weak();
+        window.on_copy_shot(move |path| {
+            if let Some(capture) = registry.borrow().get_as::<capture::Capture>("capture") {
+                capture.copy_shot(std::path::PathBuf::from(path.as_str()));
+            }
+            if let Some(window) = window_weak.upgrade() {
+                flash_copied(&window, path);
+            }
+        });
+    }
+
+    {
+        let registry = registry.clone();
+        let window_weak = window.as_weak();
+        let models = models.clone();
+        window.on_show_more_shots(move || {
+            if let Some(window) = window_weak.upgrade() {
+                models.shots_asked.set(None);
+                refresh_shots_tab(&window, &models, &registry.borrow());
+            }
         });
     }
 
@@ -339,7 +365,6 @@ fn main() {
             // The listener clears on its own thread; empty the rows now so
             // the click lands at once.
             models.clips.set_vec(Vec::new());
-            models.shots.set_vec(Vec::new());
             if let Some(window) = window_weak.upgrade() {
                 window.set_clipboard_count(0);
             }
@@ -388,15 +413,11 @@ fn main() {
     });
 
     window.on_open_captures_folder({
-        let window_weak = window.as_weak();
+        let registry = registry.clone();
         move || {
-            if let Some(window) = window_weak.upgrade() {
-                let path = window.get_last_capture_path();
-                if let Some(parent) = std::path::Path::new(path.as_str()).parent() {
-                    let _ = std::process::Command::new("explorer.exe")
-                        .arg(parent)
-                        .spawn();
-                }
+            let folder = registry.borrow().get_as::<capture::Capture>("capture").and_then(capture::Capture::folder);
+            if let Some(folder) = folder {
+                let _ = std::process::Command::new("explorer.exe").arg(folder).spawn();
             }
         }
     });
@@ -681,6 +702,7 @@ fn position_and_show(
     // The 500ms panel timer only refreshes while the panel is visible, so
     // fill the tiles in before the first frame rather than opening on data
     // frozen at whatever it was when the panel was last closed.
+    models.shots_asked.set(None);
     refresh_dashboard(window, models, &registry.borrow(), settings);
 
     let _ = handle.show();
@@ -1052,18 +1074,86 @@ fn refresh_clips(window: &MainWindow, models: &DashboardModels, registry: &Modul
         clipboard.search(&query).iter().map(&mut row).collect()
     };
     sync_ordered_rows(&models.clips, rows, |r| r.id.clone());
+}
 
-    // Screenshots: every image, newest first, two to a row.
-    let images: Vec<ClipRow> = all.iter().filter(|e| e.text.is_none()).map(&mut row).collect();
-    let shots: Vec<ShotPair> = images
-        .chunks(2)
+/// Shows "Copied" on the row or tile `id` for a moment.
+fn flash_copied(window: &MainWindow, id: slint::SharedString) {
+    window.set_copied_id(id.clone());
+    let window_weak = window.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(1200), move || {
+        if let Some(window) = window_weak.upgrade() {
+            if window.get_copied_id() == id {
+                window.set_copied_id("".into());
+            }
+        }
+    });
+}
+
+/// Whether to have the gallery re-read the Screenshots folder: as the
+/// panel opens (`last` is cleared then), and every 2 s while the
+/// Screenshots tab (3) is the one showing.
+fn should_ask_for_shots(last: Option<Instant>, tab: i32, now: Instant) -> bool {
+    match last {
+        None => true,
+        Some(at) => tab == 3 && now.duration_since(at) >= Duration::from_secs(2),
+    }
+}
+
+/// Keeps the Screenshots tab in step with the gallery: asks it to re-read
+/// the folder when `should_ask_for_shots` says, and rebuilds the tiles when
+/// its output or the tile limit changed, or every 30 s for the ages.
+fn refresh_shots_tab(window: &MainWindow, models: &DashboardModels, registry: &ModuleRegistry) {
+    if !registry.is_running("capture") {
+        return;
+    }
+    let Some(capture) = registry.get_as::<capture::Capture>("capture") else {
+        return;
+    };
+    let limit = window.get_shots_limit();
+    let now = Instant::now();
+    if should_ask_for_shots(models.shots_asked.get(), window.get_effective_tab(), now) {
+        models.shots_asked.set(Some(now));
+        capture.refresh_shots(limit.max(0) as usize);
+    }
+    let (generation, total, views) = capture.shots();
+    let fresh = models.shots_built.get().is_some_and(|(g, l, at)| {
+        g == generation && l == limit && now.duration_since(at) < Duration::from_secs(30)
+    });
+    if fresh {
+        return;
+    }
+    models.shots_built.set(Some((generation, limit, now)));
+    window.set_shots_total(total as i32);
+    let mut thumbs = models.shot_thumbs.borrow_mut();
+    thumbs.retain(|path, _| views.iter().any(|v| v.thumb.as_ref() == Some(path)));
+    let pairs = shot_pairs(&views, unix_now(), &mut thumbs);
+    sync_ordered_rows(&models.shots, pairs, |p| (p.left.id.clone(), p.right.id.clone()));
+}
+
+/// The tiles, two to a row, in the gallery's order (newest first).
+fn shot_pairs(
+    views: &[capture::ShotView],
+    now: u64,
+    thumbs: &mut std::collections::HashMap<std::path::PathBuf, slint::Image>,
+) -> Vec<ShotPair> {
+    let rows: Vec<ShotRow> = views
+        .iter()
+        .map(|v| {
+            let saved = v.modified.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+            ShotRow {
+                id: v.path.to_string_lossy().as_ref().into(),
+                thumb: v.thumb.as_ref().map(|t| cached_thumb(thumbs, t.clone(), t)).unwrap_or_default(),
+                age: clipboard::relative_time(now, saved).into(),
+            }
+        })
+        .collect();
+    rows.chunks(2)
         .map(|pair| ShotPair {
             left: pair[0].clone(),
             right: pair.get(1).cloned().unwrap_or_default(),
             has_right: pair.len() == 2,
         })
-        .collect();
-    sync_ordered_rows(&models.shots, shots, |p| (p.left.id.clone(), p.right.id.clone()));
+        .collect()
 }
 
 thread_local! {
@@ -1304,12 +1394,12 @@ fn clip_row(
     }
 }
 
-/// The decoded thumbnail for entry `id`, read from `path` only the first
+/// The decoded thumbnail for `id`, read from `path` only the first
 /// time. A failed read isn't cached, so a thumb still being written shows
 /// on the next rebuild.
-fn cached_thumb(
-    cache: &mut std::collections::HashMap<u64, slint::Image>,
-    id: u64,
+fn cached_thumb<K: std::hash::Hash + Eq>(
+    cache: &mut std::collections::HashMap<K, slint::Image>,
+    id: K,
     path: &std::path::Path,
 ) -> slint::Image {
     if let Some(image) = cache.get(&id) {
@@ -1980,6 +2070,7 @@ fn refresh_dashboard(
     }
 
     refresh_clips(window, models, registry);
+    refresh_shots_tab(window, models, registry);
 
     if registry.is_running("wsl_monitor") {
         if let Some(monitor) = registry.get_as::<wsl_monitor::WslMonitor>("wsl_monitor") {
@@ -2006,19 +2097,12 @@ fn refresh_dashboard(
     }
 
     if registry.is_running("capture") {
-        if let Some(capture) = registry.get_as::<capture::Capture>("capture") {
-            let path = capture
-                .last_path()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            window.set_last_capture_path(path.into());
-            let chord = settings
-                .hotkeys
-                .get("capture.screen")
-                .map(|binding| binding.to_string())
-                .unwrap_or_default();
-            window.set_capture_hotkey(chord.into());
-        }
+        let chord = settings
+            .hotkeys
+            .get("capture.screen")
+            .map(|binding| binding.to_string())
+            .unwrap_or_default();
+        window.set_capture_hotkey(chord.into());
     }
 
     if registry.is_running("display_control") {
@@ -2127,6 +2211,39 @@ mod tests {
         let mut cache = std::collections::HashMap::from([(1, image)]);
         let thumb = cached_thumb(&mut cache, 1, std::path::Path::new("missing.thumb.png"));
         assert_eq!((thumb.size().width, thumb.size().height), (4, 3));
+    }
+
+    #[test]
+    fn screenshots_pair_up_newest_first_with_ages() {
+        let view = |name: &str, secs: u64| capture::ShotView {
+            path: std::path::PathBuf::from(format!("C:/s/{name}")),
+            modified: std::time::UNIX_EPOCH + Duration::from_secs(secs),
+            thumb: None,
+        };
+        let mut cache = std::collections::HashMap::new();
+        let pairs = shot_pairs(&[view("c.png", 1_000), view("b.png", 900), view("a.png", 0)], 1_030, &mut cache);
+        assert_eq!(pairs.len(), 2);
+        assert_eq!((pairs[0].left.id.as_str(), pairs[0].right.id.as_str()), ("C:/s/c.png", "C:/s/b.png"));
+        assert!(pairs[0].has_right && !pairs[1].has_right);
+        assert_eq!(pairs[0].left.age, "just now");
+        assert_eq!(pairs[0].right.age, "2m ago");
+    }
+
+    #[test]
+    fn the_screenshots_tab_needs_only_capture() {
+        let (_, modules, _, _) = PANEL_TABS.iter().find(|(id, ..)| *id == 3).unwrap();
+        assert_eq!(*modules, ["capture"]);
+    }
+
+    #[test]
+    fn the_folder_is_read_on_open_then_every_two_seconds_on_its_tab() {
+        let now = Instant::now();
+        assert!(should_ask_for_shots(None, 0, now), "first refresh after opening, any tab");
+        let just = Some(now - Duration::from_millis(500));
+        let while_ago = Some(now - Duration::from_secs(2));
+        assert!(!should_ask_for_shots(just, 3, now));
+        assert!(should_ask_for_shots(while_ago, 3, now));
+        assert!(!should_ask_for_shots(while_ago, 2, now), "other tabs don't poll");
     }
 
     #[test]
