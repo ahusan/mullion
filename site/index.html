@@ -127,6 +127,11 @@
   .tray .t { display: grid; place-items: center; width: 32px; height: 36px; border-radius: 6px; }
   .tray .t.on { background: rgba(255,255,255,.12); }
   .tray .t.on svg { width: 18px; height: 18px; }
+  /* The taskbar numbers, in the app's colours: CPU, RAM, GPU temperature. */
+  .tray .n { width: 26px; font-weight: 700; font-size: .8rem; }
+  .tray .cpu { color: #56b4e9; }
+  .tray .ram { color: #cc79a7; }
+  .tray .gpu { color: #e69f00; }
   .clock { text-align: right; padding: 0 6px 0 8px; }
   .flyout {
     position: absolute; z-index: 3; right: 18px; bottom: 64px;
@@ -260,6 +265,7 @@
     <a class="brand" href="#top" aria-label="Mullion home"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg>Mullion</a>
     <nav aria-label="Sections">
       <a href="#tour">Tour</a>
+      <a href="#tray">In the tray</a>
       <a href="#private">Privacy</a>
       <a href="#install">Install</a>
       <a href="https://github.com/ahusan/mullion">GitHub</a>
@@ -293,6 +299,7 @@
             <div class="apps"><i></i><i></i><i></i><i></i><i></i></div>
             <div class="tray">
               <span class="t"><svg viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="t n gpu">61&deg;</span><span class="t n ram">52</span><span class="t n cpu">14</span>
               <span class="t on"><svg><use href="#mark"/></svg></span>
               <span class="t"><svg viewBox="0 0 16 16"><path d="M2 6h2.5L8 3v10L4.5 10H2z" fill="currentColor"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.3 6.3 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span>
               <span class="clock">10:42 AM<br>11/22/2026</span>
@@ -348,7 +355,7 @@
         <div class="tour-panel" role="tabpanel" id="p-sys" aria-labelledby="t-sys">
           <div class="tour-copy">
             <h3>See what your PC is doing.</h3>
-            <p>CPU with a bar for every thread, GPU load, temperature and power on any vendor, memory pressure, network and disk, each with a live graph. Turn on WSL to see every distro too.</p>
+            <p>CPU with a bar for every thread, GPU load, temperature and power on any vendor, memory pressure, network and disk, each with a live graph. Turn on WSL to see every distro, and how much of WSL's memory is only file cache you can hand back to Windows.</p>
           </div>
           <div class="tour-shot"><img src="img/panel-system.png" width="575" height="775" alt="The system tab: CPU, GPU, memory, network, disk and WSL cards with live graphs" loading="lazy"></div>
         </div>
@@ -384,12 +391,40 @@
         <li><h3>Clipboard history</h3><span class="state">On</span><p>The last 200 copies, text and images, searchable and kept across restarts.</p></li>
         <li><h3>Screenshots</h3><span class="state">On</span><p>Recent snips in a grid, one click to copy again. Full-screen capture by hotkey.</p></li>
         <li><h3>Volume mixer</h3><span class="state">On</span><p>Master volume plus every app that's playing sound, with its icon.</p></li>
-        <li><h3>System monitor</h3><span class="state">On</span><p>CPU, GPU, memory, network and disk, each with a live graph.</p></li>
+        <li><h3>System monitor</h3><span class="state">On</span><p>CPU, GPU, memory, network and disk, each with a live graph, plus live numbers on the taskbar.</p></li>
         <li><h3>Window snapping</h3><span class="state">On</span><p>Snap a window to the left, right, top or bottom half with a hotkey.</p></li>
         <li><h3>App switcher</h3><span class="state">On</span><p>An Alt+Tab replacement with live previews of each window.</p></li>
-        <li><h3>WSL monitor</h3><span class="state opt">Opt-in</span><p>CPU, memory and disk for each WSL distro, which Task Manager can't show.</p></li>
+        <li><h3>WSL monitor</h3><span class="state opt">Opt-in</span><p>CPU and disk for each WSL distro, and what the VM's memory really holds, which Task Manager can't show. Frees its cache in one click.</p></li>
         <li><h3>Display control</h3><span class="state opt">Opt-in</span><p>External monitor brightness and contrast over DDC/CI.</p></li>
       </ul>
+    </div>
+  </section>
+
+  <section id="tray">
+    <div class="wrap">
+      <h2>Right by the clock.</h2>
+      <dl class="promises">
+        <div>
+          <dt>Numbers on the taskbar</dt>
+          <dd>CPU, RAM and GPU temperature sit next to the clock, each in its own colour, so a glance is enough. Pick which ones under Settings.</dd>
+        </div>
+        <div>
+          <dt>A card on hover</dt>
+          <dd>Rest the mouse on any Mullion icon for the stats you chose, with a bar for each. It never takes focus from the app you're in.</dd>
+        </div>
+        <div>
+          <dt>Quick paste</dt>
+          <dd><span class="ui-btn">Ctrl+Alt+Win+V</span> opens your clipboard history at the mouse. Type to filter, press Enter, and it pastes into the app you were in.</dd>
+        </div>
+        <div>
+          <dt>Keep awake</dt>
+          <dd>The cup at the top of the panel keeps the PC from sleeping for 30 minutes, an hour, two, or until you say. It shows the time left.</dd>
+        </div>
+        <div>
+          <dt>Get WSL's memory back</dt>
+          <dd>WSL can hold half your RAM as file cache. Mullion shows how much, frees it in one click without touching running programs, and tells you how to stop it building up.</dd>
+        </div>
+      </dl>
     </div>
   </section>
 
@@ -433,12 +468,12 @@
       <ol class="steps">
         <li>
           <h3>Download the installer</h3>
-          <p>Get <span class="path">Mullion-Setup-0.2.0.exe</span> from the latest GitHub release, built from a tagged commit by GitHub Actions.</p>
+          <p>Get <span class="path">Mullion-Setup-0.3.0.exe</span> from the latest GitHub release, built from a tagged commit by GitHub Actions.</p>
         </li>
         <li>
           <h3>Check the checksum</h3>
           <p>Optional. Each release has a <code>.sha256</code> file next to the installer. Compare it with:</p>
-          <pre><code>Get-FileHash .\Mullion-Setup-0.2.0.exe</code></pre>
+          <pre><code>Get-FileHash .\Mullion-Setup-0.3.0.exe</code></pre>
         </li>
         <li>
           <h3>Get past SmartScreen</h3>

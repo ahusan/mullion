@@ -11,7 +11,7 @@
 Unicode true
 
 !ifndef VERSION
-  !define VERSION "0.2.0"
+  !define VERSION "0.3.0"
 !endif
 !ifndef SOURCE_EXE
   !define SOURCE_EXE "..\..\target\x86_64-pc-windows-gnu\release\mullion.exe"

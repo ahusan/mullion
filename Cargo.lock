@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "capture"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clipboard",
  "image",
@@ -861,7 +861,7 @@ dependencies = [
 
 [[package]]
 name = "clipboard"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
  "mullion-hotkeys",
@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "display_control"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mullion-module-api",
  "windows",
@@ -3241,7 +3241,7 @@ dependencies = [
 
 [[package]]
 name = "mullion-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "capture",
  "clipboard",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "mullion-hotkeys"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mullion-module-api",
  "windows",
@@ -3273,7 +3273,7 @@ dependencies = [
 
 [[package]]
 name = "mullion-module-api"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "natord"
@@ -5204,7 +5204,7 @@ dependencies = [
 
 [[package]]
 name = "switcher"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mullion-hotkeys",
  "mullion-module-api",
@@ -5268,7 +5268,7 @@ dependencies = [
 
 [[package]]
 name = "sys_monitor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mullion-module-api",
  "nvml-wrapper",
@@ -5843,7 +5843,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "volume_mixer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mullion-module-api",
  "serde",
@@ -6164,7 +6164,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "window_snap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mullion-hotkeys",
  "mullion-module-api",
@@ -6557,7 +6557,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wsl_monitor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mullion-module-api",
  "serde",
